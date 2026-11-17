@@ -89,6 +89,14 @@ docker compose up --build -d
 docker compose exec app python manage.py check --deploy --fail-level WARNING
 ```
 
+服务器已有 Git checkout 和仓库专用只读部署密钥后，可直接运行：
+
+```bash
+bash scripts/deploy.sh
+```
+
+脚本先在 `/var/backups/agentrecharge` 创建仅当前用户可读的数据库、配置和旧版本备份，保留旧镜像，再从 `origin/main` 快进更新、构建、校验代理配置、迁移数据库并更新服务。不会覆盖 `.env`，不会删除数据库卷；存在已跟踪的服务器本地改动时拒绝继续。私有仓库的个人 GitHub 令牌不应保存在服务器上。
+
 管理员浏览器助手运行在本机，不在 Docker 中运行。源站与外层反向代理都要允许 256KB JSON 请求，但无需开放远程调试或 VNC 端口。
 
 每小时通过服务器计划任务执行：
@@ -108,7 +116,7 @@ docker compose exec -T app python manage.py cleanup_security
 node --check static/app.js
 ```
 
-新流程包含匿名授权隔离、卡密重放/并发、Session 解析/脱敏/过期/清理、MFA、CSRF、管理员接单隔离、助手配对与单次领取、身份不匹配时停止等测试。`.github/workflows/test.yml` 保留 PostgreSQL CI 配置；本机无 PostgreSQL/Docker，因此不宣称本次真实容器部署或 PostgreSQL 运行已验证。
+新流程包含匿名授权隔离、卡密重放/并发、Session 解析/脱敏/过期/清理、MFA、CSRF、管理员接单隔离、助手配对与单次领取、身份不匹配时停止等测试。`.github/workflows/test.yml` 保留 PostgreSQL CI 配置；本机无 PostgreSQL/Docker，生产运行还需检查服务器迁移和服务健康结果。
 
 本次验证：36 项新流程测试与 99 项历史回归测试通过（合计 135 项）；JavaScript 语法、迁移一致性、Django 检查通过。隔离数据库中通过浏览器完成管理员 MFA 登录与生成卡密、匿名验证/解析/提交、后台接单和登记虚构支付结果。桌面 1280px、手机 390px 布局已查看，未发现横向溢出或控制台错误。未使用真实会话登录 GPT，也未发生真实支付；助手的 Cookie 恢复及身份核对通过模拟浏览器对象测试。
 
