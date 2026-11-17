@@ -34,7 +34,7 @@ services:
       migrate:
         condition: service_completed_successfully
     read_only: true
-    tmpfs: [/tmp]
+    tmpfs: [/tmp, /home/app/.gunicorn]
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     restart: unless-stopped
@@ -58,7 +58,8 @@ services:
     image: caddy:2-alpine
     environment:
       SITE_DOMAIN: ${SITE_DOMAIN:?Set SITE_DOMAIN in .env}
-    ports: ['80:80', '443:443', '443:443/udp']
+      X_ORIGIN_KEY: ${X_ORIGIN_KEY:?Set X_ORIGIN_KEY in .env}
+    ports: ['443:443']
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

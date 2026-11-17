@@ -1,10 +1,26 @@
-{$SITE_DOMAIN} {
-    encode zstd gzip
-    request_body {
-        max_size 16KB
-    }
-    reverse_proxy app:8000 {
-        header_up X-Real-IP {remote_host}
-        header_up X-Forwarded-Proto {scheme}
-    }
+{
+	servers {
+		# 仅信任 AWS 入口机；从 CF-Connecting-IP 还原真实客户端 IP，
+		# 使应用侧限速与审计按真实来源生效
+		trusted_proxies static 43.198.244.64/32
+		client_ip_headers CF-Connecting-IP
+	}
+}
+
+# 内部回源端点：AWS 入口机以 SNI=origin.internal 回源（绕开针对
+# ai.ringguard.app 的 SNI 拦截），且必须携带 X-Origin-Key；
+# 公网即使能建连，没有密钥也会被 403。
+origin.internal {
+	tls internal
+	@unauthorized not header X-Origin-Key {$X_ORIGIN_KEY}
+	respond @unauthorized 403
+	encode zstd gzip
+	request_body {
+		max_size 16KB
+	}
+	reverse_proxy app:8000 {
+		header_up Host {$SITE_DOMAIN}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
 }

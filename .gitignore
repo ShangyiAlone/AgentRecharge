@@ -11,3 +11,5 @@ staticfiles/
 coverage.xml
 .coverage
 backups/
+.chatgpt-auth.json
+.chatgpt-profile/
