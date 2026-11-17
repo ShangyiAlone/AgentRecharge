@@ -38,7 +38,7 @@ services:
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     restart: unless-stopped
-    networks: [private]
+    networks: [private, outbound]
   migrate:
     build: .
     environment:
@@ -79,3 +79,4 @@ networks:
       config:
         - subnet: 172.30.20.0/24
   edge: {}
+  outbound: {}

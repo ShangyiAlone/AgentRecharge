@@ -80,7 +80,7 @@ def open_order(browser, job):
         }""")
         if not verified_identity(actual, job):
             raise ValueError('identity could not be verified')
-        page.goto('https://chatgpt.com/settings/billing', wait_until='domcontentloaded', timeout=45000)
+        page.goto('https://chatgpt.com/settings/billing?source=chatgpt_web_merged#pricing', wait_until='domcontentloaded', timeout=45000)
         if urlsplit(page.url).hostname != 'chatgpt.com':
             raise ValueError('unexpected login redirect')
         return context, expires

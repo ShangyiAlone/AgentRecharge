@@ -43,7 +43,7 @@ bash scripts/dev.sh
 
 - 创建独立、非持久的 Chrome 上下文，不复用管理员自己的账号，不使用统一用户配置目录。
 - 仅向固定的 `.chatgpt.com` 域设置 `__Secure-next-auth.session-token` Cookie，不接受用户指定的域名、跳转 URL、脚本或其他 Cookie。
-- 从官方会话端点读取邮箱与账户 ID，**两者都匹配订单**时才打开固定官方账单页。
+- 从官方会话端点读取邮箱与账户 ID，**两者都匹配订单**时才打开 `https://chatgpt.com/settings/billing?source=chatgpt_web_merged#pricing`。
 - 会话无效、账户不符、平台额外验证或网络失败时关闭该临时上下文，并报告失败；不隐藏自动化、不绕过风控、不尝试付款。
 
 这不是 OpenAI 官方的登录移交协议，Cookie 名称及平台行为可能变化。当前仅针对 **ChatGPT**，没有实现 Claude 的 Session 恢复。真实用户登录及支付未做实测；测试只使用虚构资料和浏览器模拟对象。
@@ -59,9 +59,13 @@ uv pip install --python .venv/bin/python --require-hashes -r requirements-browse
 
 需要本机已安装 Google Chrome。浏览器依赖是独立锁文件，**不要安装到公网 Web 容器**。本地开发可使用 `--server http://localhost:8000`；非 loopback 地址强制 HTTPS，客户端不跟随重定向，也不关闭 TLS 证书验证。
 
-启动时在私密终端输入管理员账号、密码和新的 TOTP 验证码；已用于网页登录的验证码不能重复用，必要时等验证器下一次刷新。凭据和网站 session 仅留在进程内，不写入文件。每 15 分钟的管理员验证到期后，助手断开并关闭临时上下文，需要重新运行登录。
+启动时在私密终端输入管理员账号、密码和新的 TOTP 验证码；已用于网页登录的验证码不能重复用，必要时等验证器下一次刷新。凭据和网站 session 仅留在进程内，不写入文件。每 30 分钟的管理员验证到期后，助手断开并关闭临时上下文，需要重新运行登录。
 
 保持助手运行，在订单中点「在专用浏览器打开 GPT」。任务必须由相同管理员、配对到同一已认证助手 session 的客户端领取；过期任务不可领取，每个任务仅领取一次。最多同时保留三个订单上下文。订单转入终态/退款、凭证失效、退出助手时会关闭临时上下文。人工处理完后应主动关闭窗口，不要在窗口中保存支付卡或登录第三方支付账户。
+
+管理员订单详情会单独获取 Ohio 页面使用的公开接口，只展示街道、城市、州和邮编，可复制地址。获取失败时可重试，不影响订单或浏览器助手；刷新订单保留当前页面已取得的地址。地址不写入数据库，也不转发订单或会话资料给来源网站。
+
+Compose 为应用容器配置独立的出站网络，以访问地址来源；应用不发布主机端口，数据库仍只连接内部网络。
 
 **浏览器打开成功不等于支付成功。** 付款只由操作员进行，系统只登记操作员确认的结果。
 
@@ -69,7 +73,7 @@ uv pip install --python .venv/bin/python --require-hashes -r requirements-browse
 
 - 保留既有商品、购买申请与历史订单，新流程使用独立 `RedeemCard` / `RedemptionOrder` 表，不删除旧资金记录。
 - 旧用户注册、登录、商城、订单和明文会话导出 API 已从生产路由移除。旧测试通过独立测试 URLconf 回归历史逻辑，测试路由不部署。
-- 管理员密码使用 Argon2；TOTP 防重放，后台与助手均要求 15 分钟内完成 MFA。Session Cookie 为 HttpOnly / SameSite Strict，生产加 Secure。
+- 管理员密码使用 Argon2；TOTP 防重放，后台与助手均要求 30 分钟内完成 MFA。Session Cookie 为 HttpOnly / SameSite Strict，生产加 Secure。
 - 所有 POST 校验 CSRF 和 JSON 类型。对卡密校验、Session 预览、提交、生成卡密和助手轮询分别限速，数据库共享计数。
 - 卡密 160 位随机，数据库只保留 HMAC 摘要；一次核销使用事务、锁与唯一约束。日额度默认全站 ¥10,000，单卡面值上限默认 ¥5,000。
 - 用户确认后只加密保存履约必要字段；`accessToken` 仅检查输入格式，不持久保存；不保存任意 JSON 附加字段。会话 Cookie 使用 Fernet 认证加密。

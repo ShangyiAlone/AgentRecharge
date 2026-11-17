@@ -5,15 +5,16 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.db import OperationalError, connections, transaction, IntegrityError
-from django.test import Client, TestCase, TransactionTestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from recharge import redemption as svc
+from recharge.address_source import API_URL, fetch_ohio_address
 from recharge.models import AuditEvent, BrowserAgent, BrowserLaunch, RedeemCard, RedemptionOrder
 from recharge.security import Problem, decrypt, digest, encrypt, totp_code
 from scripts.fulfillment_browser import Api, open_order, verified_identity
@@ -84,8 +85,32 @@ class GuestTests(TestCase):
         self.assertEqual(self.client.get('/admin')['X-Robots-Tag'],'noindex, nofollow, noarchive')
         self.assertEqual(self.client.get('/api/ops/dashboard').status_code,401)
         c=self.ops_client();self.assertEqual(c.get('/api/ops/dashboard').status_code,200)
-        s=c.session;s['operator_mfa_at']=time.time()-901;s.save()
+        s=c.session;s['operator_mfa_at']=time.time()-1799;s.save()
+        self.assertEqual(c.get('/api/ops/dashboard').status_code,200)
+        self.assertTrue(c.get('/api/session').json()['operator']['mfa_fresh'])
+        self.assertEqual(self.post('ops/browser/register',{},c).status_code,200)
+        s=c.session;s['operator_mfa_at']=time.time()-1801;s.save()
         self.assertEqual(c.get('/api/ops/dashboard').status_code,401)
+        self.assertFalse(c.get('/api/session').json()['operator']['mfa_fresh'])
+        self.assertEqual(self.post('ops/browser/register',{},c).status_code,401)
+
+    @patch('recharge.guest_views.fetch_ohio_address')
+    def test_address_requires_current_admin_and_existing_order(self,fetch_address):
+        order,_=self.create_order()
+        path=f'/api/ops/orders/{order.pk}/address'
+        self.assertEqual(self.client.get(path).status_code,401)
+        self.assertEqual(self.ops_client(self.regular).get(path).status_code,403)
+        c=self.ops_client()
+        self.assertEqual(c.get(f'/api/ops/orders/{uuid.uuid4()}/address').status_code,404)
+        fetch_address.assert_not_called()
+        fetch_address.return_value={'street':'123 Example St','city':'Columbus','state':'OH','state_full':'Ohio','postal_code':'43215'}
+        response=c.get(path)
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.json(),{'address':fetch_address.return_value})
+        fetch_address.side_effect=Problem('地址暂时获取失败，请稍后重试。',502)
+        self.assertEqual(c.get(path).status_code,502)
+        order.refresh_from_db()
+        self.assertEqual(order.status,'queued')
 
     def test_non_staff_cannot_login_to_admin(self):
         self.assertEqual(self.post('admin/login',{'username':'ordinary','password':PASSWORD,'totp':'123456'}).status_code,401)
@@ -97,7 +122,11 @@ class GuestTests(TestCase):
         payload={'username':'operator','password':PASSWORD}
         self.assertEqual(self.post('admin/login',payload).status_code,401)
         payload['totp']=totp_code(TOTP_SECRET,int(time.time())//30)
-        self.assertEqual(self.post('admin/login',payload).status_code,200)
+        response=self.post('admin/login',payload)
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(self.client.session.get_expiry_age(),1800)
+        self.assertEqual(response.cookies['sessionid']['max-age'],1800)
+        self.assertFalse(self.client.session.get_expire_at_browser_close())
         self.assertEqual(self.post('admin/login',payload,Client()).status_code,401)
 
     def test_generate_card_once_and_store_only_digest(self):
@@ -318,10 +347,45 @@ class CompanionTests(TestCase):
         self.assertIs(result,context)
         self.assertEqual(context.add_cookies.call_args.args[0][0]['domain'],'.chatgpt.com')
         self.assertEqual(page.goto.call_args_list[0].args[0],'https://chatgpt.com/robots.txt')
-        self.assertEqual(page.goto.call_args_list[-1].args[0],'https://chatgpt.com/settings/billing')
+        self.assertEqual(page.goto.call_args_list[-1].args[0],'https://chatgpt.com/settings/billing?source=chatgpt_web_merged#pricing')
         page.evaluate.return_value={'email':'wrong@example.com','account_id':'abc'}
         with self.assertRaises(ValueError):open_order(browser,job)
         context.close.assert_called()
+
+
+class AddressSourceTests(SimpleTestCase):
+    def source(self):
+        return {'status':'ok','address':{'Address':'123  Example St','City':'Columbus',
+            'State':'OH','State_Full':'Ohio','Zip_Code':'43215',
+            'Full_Name':'Discard this','Telephone':'Discard this','Credit_Card_Number':'Discard this','CVV2':'Discard this'}}
+
+    @patch('recharge.address_source.urllib.request.build_opener')
+    def test_only_address_fields_are_returned_and_request_is_fixed(self,build_opener):
+        response=build_opener.return_value.open.return_value.__enter__.return_value
+        response.read.return_value=json.dumps(self.source()).encode()
+        address=fetch_ohio_address()
+        self.assertEqual(address,{'street':'123 Example St','city':'Columbus','state':'OH',
+                                 'state_full':'Ohio','postal_code':'43215'})
+        args,kwargs=build_opener.return_value.open.call_args
+        self.assertEqual(args[0].full_url,API_URL)
+        self.assertEqual(json.loads(args[0].data),{'path':'/usa-address/ohio','method':'address'})
+        self.assertNotIn('Cookie',args[0].headers)
+        self.assertEqual(kwargs['timeout'],8)
+
+    @patch('recharge.address_source.urllib.request.build_opener')
+    def test_invalid_or_unavailable_source_returns_retryable_error(self,build_opener):
+        response=build_opener.return_value.open.return_value.__enter__.return_value
+        invalid_state=self.source();invalid_state['address']['State']='CA'
+        missing_street=self.source();del missing_street['address']['Address']
+        for raw in [b'not json',b'[]',b'{"status":"error"}',json.dumps(invalid_state).encode(),
+                    json.dumps(missing_street).encode(),b'x'*65537]:
+            with self.subTest(raw=raw[:60]):
+                response.read.return_value=raw
+                with self.assertRaises(Problem) as caught:fetch_ohio_address()
+                self.assertEqual(caught.exception.status,502)
+        build_opener.return_value.open.side_effect=TimeoutError('source unavailable')
+        with self.assertRaises(Problem) as caught:fetch_ohio_address()
+        self.assertEqual(caught.exception.status,502)
 
 
 class GuestConcurrencyTests(TransactionTestCase):

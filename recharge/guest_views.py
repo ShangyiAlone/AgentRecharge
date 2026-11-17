@@ -1,4 +1,5 @@
 import time
+from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
 from django.db.models import Sum
 from django.middleware.csrf import get_token
@@ -8,6 +9,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.debug import sensitive_variables
 from django.views.decorators.http import require_GET
 from . import redemption as service
+from .address_source import fetch_ohio_address
 from .models import BrowserAgent, RedeemCard, RedemptionOrder
 from .security import Problem, digest, password_field, text_field, throttle, verify_totp
 from .views import endpoint, ip, page_json
@@ -27,10 +29,9 @@ def admin(request):
 @ensure_csrf_cookie
 @endpoint(['GET'])
 def session(request, data):
-    from django.conf import settings
     return {'csrf': get_token(request), 'support': settings.SUPPORT_CONTACT,
             'operator': {'username': request.user.username,
-                         'mfa_fresh': time.time()-request.session.get('operator_mfa_at', 0) <= 900}
+                         'mfa_fresh': time.time()-request.session.get('operator_mfa_at', 0) <= settings.OPERATOR_SESSION_SECONDS}
             if request.user.is_authenticated and request.user.is_staff else None}
 
 @sensitive_variables('data', 'password')
@@ -46,6 +47,7 @@ def admin_login(request, data):
     request.session.flush()
     login(request, user)
     request.session['operator_mfa_at'] = time.time()
+    request.session.set_expiry(settings.OPERATOR_SESSION_SECONDS)
     service.audit(user, 'admin.login', user)
     return {'operator': {'username': user.username, 'mfa_fresh': True}, 'csrf': get_token(request)}
 
@@ -135,6 +137,12 @@ def revoke(request, data, pk):
 def detail(request, data, pk):
     order = RedemptionOrder.objects.select_related('card', 'assigned_to').get(pk=pk)
     return {'order': service.order_json(order, True), 'agent_connected': service.active_agents(request.user).exists()}
+
+@endpoint(['GET'], staff=True)
+def order_address(request, data, pk):
+    RedemptionOrder.objects.only('pk').get(pk=pk)
+    throttle('ops_address', str(request.user.pk), 30, 600)
+    return {'address': fetch_ohio_address()}
 
 @endpoint(['POST'], staff=True)
 def transition(request, data, pk):

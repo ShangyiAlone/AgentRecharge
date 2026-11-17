@@ -41,7 +41,7 @@ def endpoint(methods, auth=False, staff=False):
                 if staff:
                     if not request.user.is_staff:
                         raise Problem('没有运营权限。', 403)
-                    if time.time() - request.session.get('operator_mfa_at', 0) > 900:
+                    if time.time() - request.session.get('operator_mfa_at', 0) > settings.OPERATOR_SESSION_SECONDS:
                         raise Problem('运营验证已过期，请重新登录并输入动态验证码。', 401)
                 data = {}
                 if request.method == 'POST':

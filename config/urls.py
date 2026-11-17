@@ -12,6 +12,7 @@ urlpatterns = [
     path('api/ops/dashboard', views.dashboard), path('api/ops/cards/generate', views.generate),
     path('api/ops/cards/<uuid:pk>/revoke', views.revoke),
     path('api/ops/orders/<uuid:pk>', views.detail),
+    path('api/ops/orders/<uuid:pk>/address', views.order_address),
     path('api/ops/orders/<uuid:pk>/transition', views.transition),
     path('api/ops/orders/<uuid:pk>/launch', views.launch),
     path('api/ops/browser/register', views.agent_register),

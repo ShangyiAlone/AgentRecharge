@@ -19,6 +19,8 @@ JSON 需包含 `user.email`、UUID `account.id`、有效格式 `accessToken`、�
 
 ## 管理员（独立 `/admin`）
 
+管理员网页和本地助手登录后的验证有效期均为 30 分钟。
+
 | 路径 | 方法与请求 |
 | --- | --- |
 | `/api/admin/login` | POST：`username`、`password`、`totp`；只允许管理员 |
@@ -27,6 +29,7 @@ JSON 需包含 `user.email`、UUID `account.id`、有效格式 `accessToken`、�
 | `/api/ops/cards/generate` | POST：`plan`、整数分 `face_cents`、`valid_days` (1–365)、UUID `request_key`；明文卡密仅此响应可见 |
 | `/api/ops/cards/{id}/revoke` | POST：仅作废未兑换卡密 |
 | `/api/ops/orders/{id}` | GET：完整账户邮箱及处理信息，不返回令牌 |
+| `/api/ops/orders/{id}/address` | GET：获取 Ohio 地址，仅返回街道、城市、州及邮编；来源暂不可用时返回 502，可重试 |
 | `/api/ops/orders/{id}/transition` | POST：`action`、整数 `version`、`confirmed:true` 与相应流水/金额/原因 |
 | `/api/ops/orders/{id}/launch` | POST：`version`、UUID `request_key`；需有会话 Cookie、有效资料和同账号在线助手 |
 
