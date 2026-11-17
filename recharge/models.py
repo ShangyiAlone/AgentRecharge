@@ -78,6 +78,8 @@ class Order(models.Model):
     buyer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     account_encrypted = models.TextField()
     account_digest = models.CharField(max_length=64)
+    session_encrypted = models.TextField(blank=True)
+    session_exported_at = models.DateTimeField(null=True, blank=True)
     request_key = models.UUIDField(unique=True)
     status = models.CharField(max_length=20, choices=State.choices, default=State.QUEUED)
     cost_cents = models.PositiveIntegerField(null=True)

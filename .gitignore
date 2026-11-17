@@ -13,3 +13,5 @@ coverage.xml
 backups/
 .chatgpt-auth.json
 .chatgpt-profile/
+.session-profiles/
+session-*.json

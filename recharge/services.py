@@ -13,6 +13,20 @@ from .models import AuditEvent, DailyExposure, Order, Product, Purchase, Voucher
 from .platforms import SUPPORTED_PLATFORMS, normalize_platform
 from .security import Problem, cents_field, digest, encrypt, text_field
 
+# 用户会话凭证的平台格式约束：只做格式校验与加密存储，
+# 真正的身份解析由管理员在受控浏览器内完成（服务器直连平台接口会被风控）。
+SESSION_RULES = {
+    'GPT': (r'[A-Za-z0-9._-]{80,4096}', '请填写 chatgpt.com 的 __Secure-next-auth.session-token Cookie 值。'),
+    'Claude': (r'sk-ant-sid01-[A-Za-z0-9_%\-]{50,512}', '请填写 claude.ai 的 sessionKey Cookie 值（以 sk-ant-sid01- 开头）。'),
+}
+
+
+def validate_session(platform, value):
+    rule = SESSION_RULES.get(platform)
+    if not rule or not re.fullmatch(rule[0], value):
+        raise Problem('会话凭证格式不正确。' + (rule[1] if rule else '该平台暂不支持会话代充。'))
+    return value
+
 
 def audit(actor, action, obj, **metadata):
     AuditEvent.objects.create(actor=actor, action=action, object_id=str(obj.pk), metadata=metadata)
@@ -108,6 +122,13 @@ def redeem_voucher(user, data):
     if (voucher.purchase.buyer_id != user.id or voucher.status != Voucher.State.ACTIVE
             or voucher.expires_at <= timezone.now() or voucher.purchase.status != Purchase.State.ISSUED):
         raise Problem('卡密不可用、已过期或不属于当前账号。')
+    session = data.get('session')
+    if session:
+        if data.get('session_consent') is not True:
+            raise Problem('请先勾选同意提供登录会话，才能提交会话代充。')
+        if not isinstance(session, str):
+            raise Problem('会话凭证格式不正确。' + SESSION_RULES[purchase.platform][1])
+        session = validate_session(purchase.platform, session.strip())
     exposure, _ = DailyExposure.objects.get_or_create(day=timezone.localdate())
     if not DailyExposure.objects.filter(pk=exposure.pk,
             redeemed_cents__lte=settings.DAILY_REDEEM_LIMIT_CENTS - voucher.purchase.sale_cents
@@ -116,7 +137,8 @@ def redeem_voucher(user, data):
     if not Voucher.objects.filter(pk=voucher.pk, status=Voucher.State.ACTIVE).update(status=Voucher.State.REDEEMED):
         raise Problem('卡密已使用。', 409)
     order = Order.objects.create(voucher=voucher, buyer=user, account_encrypted=encrypt(account),
-                                 account_digest=digest(account), request_key=key)
+                                 account_digest=digest(account), request_key=key,
+                                 session_encrypted=encrypt(session) if session else '')
     audit(user, 'voucher.redeemed', order, voucher=str(voucher.pk))
     return order
 
@@ -138,6 +160,8 @@ def transition_order(actor, pk, data):
         if data.get('confirmed') is not True:
             raise Problem('请确认已在平台核实充值成功。')
         order.status = Order.State.SUCCEEDED
+        # 会话凭证只在履约期间有效：完成即擦除，不留存用户登录态。
+        order.session_encrypted = ''
     elif action == 'refund' and before in (Order.State.QUEUED, Order.State.PROCESSING):
         order.note = text_field(data, 'note', 3, 240)
         order.status = Order.State.REFUND_PENDING
@@ -146,6 +170,7 @@ def transition_order(actor, pk, data):
         if data.get('confirmed') is not True:
             raise Problem('请确认已实际退回款项。')
         order.status = Order.State.REFUNDED
+        order.session_encrypted = ''
         purchase = order.voucher.purchase
         purchase.status = Purchase.State.REFUNDED
         purchase.refund_reference = order.refund_reference

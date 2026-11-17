@@ -117,7 +117,7 @@ function catalogPage() {
 
 function redeemPage() {
   return heading('兑换卡密', '选好服务，填写卡密和充值账户即可。') +
-    (state.user ? `<form class="panel form-panel narrow" id="redeem-form"><div class="service-toggle" role="group" aria-label="选择充值平台">${aiServices.map(s => `<button type="button" class="service-choice ${s.style} ${state.redeemPlatform === s.platform ? 'selected' : ''}" data-action="redeem-platform" data-platform="${s.platform}" aria-pressed="${state.redeemPlatform === s.platform}">${s.name}</button>`).join('')}</div><label class="field"><span>卡密</span><input name="code" required minlength="10" maxlength="64" autocomplete="off" placeholder="粘贴 AR- 开头的完整卡密" class="mono"></label><label class="field"><span>充值账户 ID / 邮箱</span><input name="account" required minlength="3" maxlength="128" autocomplete="off" pattern="[A-Za-z0-9@._+\-]{3,128}" placeholder="填写你已与商家确认的账户"><small>仅用于核对账户，请勿填写密码、Cookie 或 Token。</small></label><label class="checkbox"><input type="checkbox" name="acknowledged" required><span>已核对账户归属，理解充值由商家人工处理。</span></label><div data-form-error></div><button class="button full" type="submit">提交${state.redeemPlatform}充值 →</button><p class="form-footnote">卡密绑定购买账号，发卡后 30 天有效。</p></form>` : loginPrompt());
+    (state.user ? `<form class="panel form-panel narrow" id="redeem-form"><div class="service-toggle" role="group" aria-label="选择充值平台">${aiServices.map(s => `<button type="button" class="service-choice ${s.style} ${state.redeemPlatform === s.platform ? 'selected' : ''}" data-action="redeem-platform" data-platform="${s.platform}" aria-pressed="${state.redeemPlatform === s.platform}">${s.name}</button>`).join('')}</div><label class="field"><span>卡密</span><input name="code" required minlength="10" maxlength="64" autocomplete="off" placeholder="粘贴 AR- 开头的完整卡密" class="mono"></label><label class="field"><span>充值账户 ID / 邮箱</span><input name="account" required minlength="3" maxlength="128" autocomplete="off" pattern="[A-Za-z0-9@._+\-]{3,128}" placeholder="填写你已与商家确认的账户"><small>仅用于核对账户，请勿填写密码或银行卡资料。</small></label><label class="field"><span>登录会话（选填，会话代充专用）</span><textarea id="session-input" name="session" maxlength="4096" autocomplete="off" class="mono" rows="3" placeholder="按所选平台粘贴对应 Cookie 值"></textarea><small id="session-help">GPT：chatgpt.com 的 __Secure-next-auth.session-token；Claude：claude.ai 的 sessionKey（sk-ant-sid01- 开头）。</small></label><label class="checkbox"><input type="checkbox" name="session_consent"><span>我同意将我的登录会话提供给商家用于本次充值，并理解其仅在履约期间使用，订单完成或退款后立即删除。</span></label><label class="checkbox"><input type="checkbox" name="acknowledged" required><span>已核对账户归属，理解充值由商家人工处理。</span></label><div data-form-error></div><button class="button full" type="submit">提交${state.redeemPlatform}充值 →</button><p class="form-footnote">卡密绑定购买账号，发卡后 30 天有效。会话凭证加密存储，仅商家在受控浏览器中使用。</p></form>` : loginPrompt());
 }
 
 function ordersPage() {
@@ -260,6 +260,13 @@ async function clickAction(element) {
       el.classList.toggle('selected', selected); el.setAttribute('aria-pressed', String(selected));
     });
     $('#redeem-form button[type="submit"]').textContent = `提交${state.redeemPlatform}充值 →`;
+    const sessionInput = $('#session-input');
+    const sessionHelp = $('#session-help');
+    if (sessionInput) sessionInput.placeholder = state.redeemPlatform === 'GPT'
+      ? '粘贴 __Secure-next-auth.session-token 的完整值' : '粘贴 sk-ant-sid01- 开头的 sessionKey';
+    if (sessionHelp) sessionHelp.textContent = state.redeemPlatform === 'GPT'
+      ? '登录 chatgpt.com → F12 → Application → Cookies → chatgpt.com → 复制 __Secure-next-auth.session-token 的值。'
+      : '登录 claude.ai → F12 → Application → Cookies → claude.ai → 复制 sessionKey 的值（sk-ant-sid01- 开头）。';
     return;
   }
   if (action === 'orders-tab') { state.ordersTab = element.dataset.tab; await render(); return; }
@@ -279,7 +286,14 @@ async function clickAction(element) {
   }
   if (action === 'order-detail') {
     const o = findOrder(id);
-    modal('充值订单详情', '人工履约，页面状态由商家核实后更新。', detailRows([['订单号',o.id],['服务',o.product_name],['充值账户',o.account],['金额',money(o.sale_cents)],['状态',labels[o.status]],['提交时间',date(o.created_at)]]) + (o.note ? `<div class="notice">商家说明：${esc(o.note)}</div>` : '')); return;
+    const operatorView = 'buyer' in o;
+    const terminal = ['succeeded', 'refunded'].includes(o.status);
+    const sessionRows = operatorView ? [['用户会话', o.has_session ? '已提供' : terminal ? '已擦除' : '未提供'],
+      ...(o.session_exported_at ? [['会话导出时间', date(o.session_exported_at)]] : [])] : [];
+    const sessionBlock = operatorView && o.has_session
+      ? `<div class="notice green">用户已提供登录会话。下载会话文件后，在本机运行 <code>python3 scripts/open_session.py 会话文件.json</code>（优先通过 AdsPower 打开，失败时回退隔离 Chrome 窗口），核对页面右上角账号与订单账户一致后再付款。</div><a class="button full" href="/api/ops/orders/${esc(o.id)}/session" download>下载会话文件 →</a><p class="text-small">会话凭证加密存储；订单完成或退款后立即擦除，导出与打开均会记录审计。</p>`
+      : (operatorView && terminal ? '<div class="notice">该订单已结束，会话凭证已擦除。</div>' : '');
+    modal('充值订单详情', '人工履约，页面状态由商家核实后更新。', detailRows([['订单号',o.id],['服务',o.product_name],['充值账户',o.account],['金额',money(o.sale_cents)],['状态',labels[o.status]],['提交时间',date(o.created_at)],...sessionRows]) + sessionBlock + (o.note ? `<div class="notice">商家说明：${esc(o.note)}</div>` : '')); return;
   }
   if (action === 'issue') {
     const p = findPurchase(id);
@@ -348,7 +362,10 @@ async function submitForm(form) {
     state.ordersTab = 'purchases';
     modal('申请已提交', '请通过原联系渠道与商家确认付款方式。', detailRows([['申请号',result.purchase.id],['应付人民币',money(result.purchase.sale_cents)],['绑定账号',state.user.username]]) + `<div class="notice green">${esc(state.support)}<br>核实到账后，商家会私密交付卡密。</div><a class="button full" href="#orders" data-action="modal-close">查看购卡申请 →</a>`);
   } else if (form.id === 'redeem-form') {
+    const session = data.session?.trim() || '';
+    if (session && data.session_consent !== 'on') throw new Error('提供登录会话前，请先勾选同意条款。');
     const payload = {code:data.code, account:data.account, platform:state.redeemPlatform, acknowledged:true};
+    if (session) { payload.session = session; payload.session_consent = true; }
     if (form.dataset.payload !== JSON.stringify(payload)) { form.dataset.payload = JSON.stringify(payload); form.dataset.key = crypto.randomUUID(); }
     const result = await api('redeem', {...payload, request_key:form.dataset.key});
     state.ordersTab = 'orders';

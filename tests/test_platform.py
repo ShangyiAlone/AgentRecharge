@@ -483,3 +483,108 @@ class ConcurrencyTests(TransactionTestCase):
         self.assertEqual(Order.objects.count(), 1)
         self.assertEqual(DailyExposure.objects.get().redeemed_cents, 9900)
         self.assertEqual(Voucher.objects.get().status, 'redeemed')
+
+
+class SessionRedemptionTests(PlatformTests):
+    """会话代充：格式校验、加密存储、导出审计与终态擦除。"""
+
+    def claude_purchase_and_code(self):
+        product = Product.objects.create(name='Claude 测试方案', platform='Claude', description='仅测试',
+                                         sale_cents=5000)
+        purchase = services.create_purchase(self.buyer, {'product_id': str(product.pk),
+                                                         'request_key': str(uuid.uuid4())})
+        code = services.issue_voucher(self.operator, purchase.pk, {
+            'payment_reference': str(uuid.uuid4()), 'received_cents': purchase.sale_cents, 'confirmed': True})
+        return code
+
+    def test_redeem_stores_session_encrypted(self):
+        _, code = self.issue()
+        order = services.redeem_voucher(self.buyer, self.redemption(code, platform='GPT',
+                                                                     session='a' * 120, session_consent=True))
+        self.assertNotIn('a' * 120, order.session_encrypted)
+        self.assertEqual(decrypt(order.session_encrypted), 'a' * 120)
+
+    def test_redeem_requires_consent(self):
+        _, code = self.issue()
+        with self.assertRaisesMessage(Problem, '同意'):
+            services.redeem_voucher(self.buyer, self.redemption(code, platform='GPT', session='a' * 120))
+
+    def test_redeem_rejects_bad_format(self):
+        _, code = self.issue()
+        with self.assertRaisesMessage(Problem, '格式不正确'):
+            services.redeem_voucher(self.buyer, self.redemption(code, platform='GPT', session='too-short',
+                                                                session_consent=True))
+
+    def test_claude_session_format(self):
+        code = self.claude_purchase_and_code()
+        key = 'sk-ant-sid01-' + 'a' * 64
+        order = services.redeem_voucher(self.buyer, self.redemption(code, platform='Claude',
+                                                                     session=key, session_consent=True))
+        self.assertEqual(decrypt(order.session_encrypted), key)
+
+    def test_wipe_on_complete(self):
+        _, code = self.issue()
+        order = services.redeem_voucher(self.buyer, self.redemption(code, platform='GPT',
+                                                                     session='a' * 120, session_consent=True))
+        order = services.transition_order(self.operator, order.pk,
+                                          {'action': 'start', 'version': 0, 'confirmed': True})
+        order = services.transition_order(self.operator, order.pk,
+                                          {'action': 'complete', 'version': 1, 'confirmed': True,
+                                           'cost_cents': 5000, 'reference': str(uuid.uuid4())})
+        self.assertEqual(order.session_encrypted, '')
+
+    def test_wipe_on_refund(self):
+        _, code = self.issue()
+        order = services.redeem_voucher(self.buyer, self.redemption(code, platform='GPT',
+                                                                     session='a' * 120, session_consent=True))
+        order = services.transition_order(self.operator, order.pk,
+                                          {'action': 'refund', 'version': 0, 'confirmed': True, 'note': '无法充值'})
+        order = services.transition_order(self.operator, order.pk,
+                                          {'action': 'confirm_refund', 'version': 1, 'confirmed': True,
+                                           'reference': str(uuid.uuid4())})
+        self.assertEqual(order.session_encrypted, '')
+
+    def test_export_requires_login(self):
+        _, code = self.issue()
+        order = services.redeem_voucher(self.buyer, self.redemption(code, platform='GPT',
+                                                                     session='a' * 120, session_consent=True))
+        self.client.logout()
+        response = self.client.get(f'/api/ops/orders/{order.pk}/session')
+        self.assertEqual(response.status_code, 401)
+
+    def test_export_requires_operator_mfa(self):
+        _, code = self.issue()
+        order = services.redeem_voucher(self.buyer, self.redemption(code, platform='GPT',
+                                                                     session='a' * 120, session_consent=True))
+        self.client.force_login(self.operator)
+        response = self.client.get(f'/api/ops/orders/{order.pk}/session')
+        self.assertEqual(response.status_code, 401)
+
+    def test_export_returns_cookie_and_audits(self):
+        _, code = self.issue()
+        order = services.redeem_voucher(self.buyer, self.redemption(code, platform='GPT',
+                                                                     session='a' * 120, session_consent=True))
+        self.as_operator()
+        response = self.client.get(f'/api/ops/orders/{order.pk}/session')
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['platform'], 'GPT')
+        self.assertEqual(data['cookies'][0]['name'], '__Secure-next-auth.session-token')
+        self.assertEqual(data['cookies'][0]['value'], 'a' * 120)
+        self.assertIn('attachment', response['Content-Disposition'])
+        self.assertTrue(AuditEvent.objects.filter(action='order.session_exported').exists())
+        order.refresh_from_db()
+        self.assertIsNotNone(order.session_exported_at)
+
+    def test_export_after_wipe_is_unavailable(self):
+        _, code = self.issue()
+        order = services.redeem_voucher(self.buyer, self.redemption(code, platform='GPT',
+                                                                     session='a' * 120, session_consent=True))
+        order = services.transition_order(self.operator, order.pk,
+                                          {'action': 'start', 'version': 0, 'confirmed': True})
+        order = services.transition_order(self.operator, order.pk,
+                                          {'action': 'complete', 'version': 1, 'confirmed': True,
+                                           'cost_cents': 5000, 'reference': str(uuid.uuid4())})
+        self.as_operator()
+        response = self.client.get(f'/api/ops/orders/{order.pk}/session')
+        self.assertEqual(response.status_code, 404)

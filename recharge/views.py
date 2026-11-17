@@ -12,9 +12,10 @@ from django.core.exceptions import ObjectDoesNotExist, RequestDataTooBig, Valida
 from django.core.paginator import Paginator
 from django.db import IntegrityError, OperationalError, transaction
 from django.db.models import F, Sum
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import render
+from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET
 
@@ -53,6 +54,8 @@ def endpoint(methods, auth=False, staff=False):
                     if not isinstance(data, dict):
                         raise Problem('请求必须是 JSON 对象。')
                 result = function(request, data, *args, **kwargs)
+                if isinstance(result, HttpResponse):
+                    return result
                 return JsonResponse(result)
             except Problem as exc:
                 response = JsonResponse({'error': exc.message}, status=exc.status)
@@ -108,10 +111,12 @@ def order_json(order, operator=False):
     purchase = order.voucher.purchase
     result = {'id': str(order.pk), 'product_name': purchase.product_name, 'platform': purchase.platform,
               'sale_cents': purchase.sale_cents, 'status': order.status, 'account': decrypt(order.account_encrypted),
-              'note': order.note, 'created_at': order.created_at.isoformat(), 'version': order.version}
+              'note': order.note, 'created_at': order.created_at.isoformat(), 'version': order.version,
+              'has_session': bool(order.session_encrypted)}
     if operator:
         result.update(buyer=order.buyer.username, cost_cents=order.cost_cents,
-                      fulfillment_reference=order.fulfillment_reference, refund_reference=order.refund_reference)
+                      fulfillment_reference=order.fulfillment_reference, refund_reference=order.refund_reference,
+                      session_exported_at=order.session_exported_at.isoformat() if order.session_exported_at else None)
     return result
 
 
@@ -305,3 +310,34 @@ def ops_reissue(request, data, pk):
 def ops_transition(request, data, pk):
     throttle('ops_write', str(request.user.pk), 60, 600)
     return {'order': order_json(services.transition_order(request.user, pk, data), True)}
+
+
+# 会话 Cookie 的下发模板：管理员将导出文件交给 open_session.py 注入受控浏览器。
+SESSION_COOKIES = {
+    'GPT': {'name': '__Secure-next-auth.session-token', 'domain': '.chatgpt.com'},
+    'Claude': {'name': 'sessionKey', 'domain': '.claude.ai'},
+}
+
+
+@endpoint(['GET'], staff=True)
+def ops_order_session(request, data, pk):
+    throttle('ops_session', str(request.user.pk), 30, 600)
+    try:
+        order = Order.objects.select_related('voucher__purchase').get(pk=pk)
+    except Order.DoesNotExist:
+        raise Problem('订单不存在。', 404)
+    if not order.session_encrypted:
+        raise Problem('该订单没有可用的会话凭证（可能已完成擦除）。', 404)
+    platform = order.voucher.purchase.platform
+    cookie = SESSION_COOKIES[platform]
+    payload = {'platform': platform, 'order_id': str(order.pk), 'account': decrypt(order.account_encrypted),
+               'exported_at': timezone.now().isoformat(),
+               'cookies': [{'name': cookie['name'], 'value': decrypt(order.session_encrypted),
+                            'domain': cookie['domain'], 'path': '/', 'secure': True, 'httpOnly': True,
+                            'sameSite': 'Lax'}]}
+    order.session_exported_at = timezone.now()
+    order.save(update_fields=['session_exported_at', 'updated_at'])
+    services.audit(request.user, 'order.session_exported', order)
+    response = JsonResponse(payload)
+    response['Content-Disposition'] = f'attachment; filename="session-{str(order.pk)[:8]}.json"'
+    return response

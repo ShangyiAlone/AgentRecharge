@@ -19,4 +19,5 @@ urlpatterns = [
     path('api/ops/purchases/<uuid:pk>/close', views.ops_close),
     path('api/ops/purchases/<uuid:pk>/reissue', views.ops_reissue),
     path('api/ops/orders/<uuid:pk>/transition', views.ops_transition),
+    path('api/ops/orders/<uuid:pk>/session', views.ops_order_session),
 ]
