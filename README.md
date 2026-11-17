@@ -54,7 +54,7 @@ bash scripts/dev.sh
 
 ```bash
 uv pip install --python .venv/bin/python --require-hashes -r requirements-browser.txt
-.venv/bin/python scripts/fulfillment_browser.py --server https://你的域名
+.venv/bin/python scripts/fulfillment_browser.py --server https://ai.ringguard.app
 ```
 
 需要本机已安装 Google Chrome。浏览器依赖是独立锁文件，**不要安装到公网 Web 容器**。本地开发可使用 `--server http://localhost:8000`；非 loopback 地址强制 HTTPS，客户端不跟随重定向，也不关闭 TLS 证书验证。
