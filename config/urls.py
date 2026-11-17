@@ -4,6 +4,7 @@ from recharge import views
 urlpatterns = [
     path('', views.index),
     path('healthz', views.health),
+    path('admin', views.admin_page),
     path('api/session', views.session),
     path('api/register', views.register),
     path('api/login', views.sign_in),

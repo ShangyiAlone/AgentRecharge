@@ -1,0 +1,27 @@
+{% load static %}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#126b57">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <title>运营后台 · AgentRecharge</title>
+  <link rel="icon" href="{% static 'favicon.svg' %}" type="image/svg+xml">
+  <link rel="stylesheet" href="{% static 'app.css' %}">
+  <script src="{% static 'app.js' %}" defer></script>
+</head>
+<body data-admin="true">
+  <div class="workspace">
+    <header class="topbar">
+      <span class="brand" aria-label="AgentRecharge 运营后台"><span class="brand-mark">↗</span>AgentRecharge</span>
+      <div id="user-area"></div>
+    </header>
+    <main id="app" tabindex="-1"><div class="loading"><span class="loading-dot"></span>正在加载…</div></main>
+    <footer><span>运营后台 · 仅限运营人员使用</span><span>双因素验证 · 操作全程审计</span></footer>
+  </div>
+  <div class="toast-area" id="toasts" aria-live="polite" aria-atomic="true"></div>
+  <dialog id="modal" aria-labelledby="modal-title"><div id="modal-content"></div></dialog>
+  <noscript><div class="noscript">请开启 JavaScript 以登录运营后台。</div></noscript>
+</body>
+</html>

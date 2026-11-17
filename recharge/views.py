@@ -132,6 +132,16 @@ def index(request):
 
 
 @require_GET
+@ensure_csrf_cookie
+def admin_page(request):
+    # 管理员专用入口：不进入任何用户导航与站点地图，
+    # 通过响应头与页面 meta 双重禁止搜索引擎收录。
+    response = render(request, 'admin.html')
+    response['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
+    return response
+
+
+@require_GET
 def health(request):
     # Liveness only; never returns configuration or customer data.
     return JsonResponse({'status': 'ok'})

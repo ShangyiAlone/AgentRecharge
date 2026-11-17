@@ -8,6 +8,9 @@ const shortId = (value) => value.slice(0, 8).toUpperCase();
 const labels = {unpaid:'待确认收款', issued:'已发卡', closed:'已关闭', queued:'待处理', processing:'充值中', succeeded:'已完成', refund_pending:'待退款', refunded:'已线下退款'};
 const badge = (status) => `<span class="badge ${esc(status)}">${esc(labels[status] || status)}</span>`;
 const state = {user:null, csrf:'', products:[], support:'', route:'home', orders:null, purchases:null, ops:null, opsTab:'queue', ordersTab:'orders', redeemPlatform:'GPT', pendingProductId:null, ordersPage:1, purchasesPage:1, opsOrdersPage:1, opsPurchasesPage:1, orderFilter:'', purchaseFilter:'', loading:false};
+// 管理员入口页（/admin）专用：只提供登录与运营后台，不暴露任何用户功能入口。
+const ADMIN = document.body.dataset.admin === 'true';
+const loginLabel = ADMIN ? '管理员登录' : '登录 / 注册';
 const aiServices = [
   {platform:'GPT', name:'GPT 充值', caption:'ChatGPT', mark:'G', style:'gpt', description:'写作、学习、工作，让灵感更进一步。'},
   {platform:'Claude', name:'Claude 充值', caption:'Claude', mark:'✳', style:'claude', description:'阅读、思考、创作，陪你把想法展开。'},
@@ -60,7 +63,7 @@ function empty(title, text, action = '') {
 }
 
 function loginPrompt() {
-  return `<div class="panel narrow">${empty('登录后继续', '用同一个账号领取卡密、兑换和查看进度。', '<button class="button" data-action="login">登录 / 注册 →</button>')}</div>`;
+  return `<div class="panel narrow">${empty('登录后继续', '用同一个账号领取卡密、兑换和查看进度。', `<button class="button" data-action="login">${loginLabel} →</button>`)}</div>`;
 }
 
 function serviceCards() {
@@ -150,14 +153,15 @@ function opsPage() {
 }
 
 function updateUserArea() {
-  $('#ops-nav').hidden = !state.user?.is_staff;
-  $('#user-area').innerHTML = state.user ? `<div class="user-chip"><span title="${esc(state.user.username)}">${esc(state.user.username)}</span><button class="logout-button" data-action="logout">退出</button></div>` : '<button class="button secondary small" data-action="login">登录 / 注册</button>';
+  const opsNav = $('#ops-nav');
+  if (opsNav) opsNav.hidden = !state.user?.is_staff;
+  $('#user-area').innerHTML = state.user ? `<div class="user-chip"><span title="${esc(state.user.username)}">${esc(state.user.username)}</span><button class="logout-button" data-action="logout">退出</button></div>` : `<button class="button secondary small" data-action="login">${loginLabel}</button>`;
 }
 
 async function render() {
   const sequence = ++renderSequence;
   const route = location.hash.slice(1) || 'home';
-  state.route = ['home','catalog','redeem','orders','help','ops'].includes(route) ? route : 'home';
+  state.route = ADMIN ? 'ops' : (['home','catalog','redeem','orders','help','ops'].includes(route) ? route : 'home');
   const titles = {home:'GPT / Claude 充值',catalog:'GPT / Claude 充值',redeem:'兑换卡密',orders:'我的订单',help:'联系与帮助',ops:'运营后台'};
   document.title = `${titles[state.route]} · AgentRecharge`;
   document.querySelectorAll('[data-nav]').forEach(el => el.classList.toggle('active', el.dataset.nav === (state.route === 'catalog' ? 'home' : state.route)));
@@ -200,8 +204,12 @@ function closeModal() {
 }
 
 function authModal(register = false) {
-  modal(register ? '开启你的充值旅程' : '欢迎回来', register ? '创建账号，领取属于你的专属卡密。' : '登录后兑换卡密、查看订单进度。',
-    `<form id="auth-form" data-register="${register}"><label class="field"><span>用户名</span><input name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]{3,32}" autocomplete="username" placeholder="3–32 位英文、数字、_.-"></label><label class="field"><span>密码</span><input name="password" type="password" required minlength="${register ? 12 : 1}" maxlength="128" autocomplete="${register ? 'new-password' : 'current-password'}" placeholder="${register ? '至少 12 位，避免常用密码' : '输入密码'}"></label>${register ? '<p class="text-small">请妥善保管密码，忘记后需联系商家人工核实。</p>' : '<details class="operator-login"><summary>管理员登录</summary><label class="field"><span>动态验证码</span><input name="totp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="验证器中的 6 位数字"></label></details>'}<div data-form-error></div><button class="button full" type="submit">${register ? '创建账号' : '登录'} →</button></form><div class="auth-switch">${register ? '已经有账号？' : '还没有账号？'}<button data-action="${register ? 'login' : 'register'}">${register ? '去登录' : '注册一个'}</button></div>`);
+  const adminEntry = ADMIN && !register;
+  const totpField = '<label class="field"><span>动态验证码</span><input name="totp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="验证器中的 6 位数字"></label>';
+  const totpBlock = adminEntry ? totpField : `<details class="operator-login"><summary>管理员登录</summary>${totpField}</details>`;
+  modal(register ? '开启你的充值旅程' : adminEntry ? '运营后台登录' : '欢迎回来',
+    register ? '创建账号，领取属于你的专属卡密。' : adminEntry ? '请输入运营账号与动态验证码。' : '登录后兑换卡密、查看订单进度。',
+    `<form id="auth-form" data-register="${register}"><label class="field"><span>用户名</span><input name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]{3,32}" autocomplete="username" placeholder="3–32 位英文、数字、_.-"></label><label class="field"><span>密码</span><input name="password" type="password" required minlength="${register ? 12 : 1}" maxlength="128" autocomplete="${register ? 'new-password' : 'current-password'}" placeholder="${register ? '至少 12 位，避免常用密码' : '输入密码'}"></label>${register ? '<p class="text-small">请妥善保管密码，忘记后需联系商家人工核实。</p>' : totpBlock}<div data-form-error></div><button class="button full" type="submit">${register ? '创建账号' : '登录'} →</button></form>${adminEntry ? '' : `<div class="auth-switch">${register ? '已经有账号？' : '还没有账号？'}<button data-action="${register ? 'login' : 'register'}">${register ? '去登录' : '注册一个'}</button></div>`}`);
 }
 
 function detailRows(rows) {
@@ -322,13 +330,18 @@ async function submitForm(form) {
   if (form.id === 'auth-form') {
     const result = await api(form.dataset.register === 'true' ? 'register' : 'login', data);
     state.user = result.user; state.orders = null; state.purchases = null; state.ops = null;
+    if (ADMIN && !result.user.is_staff) {
+      // 管理员入口只接受运营账号；普通账号登录后立即退出，不暴露任何差异细节以外的信息。
+      await api('logout', {}); state.user = null;
+      throw new Error('该账号没有运营权限，请使用运营账号登录。');
+    }
     state.ordersPage = 1; state.purchasesPage = 1;
     const pendingId = state.pendingProductId; state.pendingProductId = null;
     if (!pendingId || result.user.is_staff) closeModal();
-    if (result.user.is_staff) location.hash = 'ops';
+    if (result.user.is_staff && !ADMIN) location.hash = 'ops';
     await render();
     if (pendingId && !result.user.is_staff) purchaseModal(state.products.find(p => p.id === pendingId));
-    toast('登录成功。');
+    toast(ADMIN ? '已进入运营后台。' : '登录成功。');
   } else if (form.id === 'buy-form') {
     form.dataset.key ||= crypto.randomUUID();
     const result = await api('purchases', {product_id:form.dataset.id, request_key:form.dataset.key});
