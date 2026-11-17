@@ -1,61 +1,44 @@
-# 同源 JSON API
+# 当前 API
 
-所有接口相对站点根路径，返回 JSON。写请求必须为 `POST`、`Content-Type: application/json`，携带 session cookie 与 `X-CSRFToken`。先请求 `GET /api/session` 获取 CSRF token；登录、注册和退出后使用响应返回的新 token。不要将 token、卡密或账号写进 URL。
+所有写接口使用 POST JSON、同源 session cookie、`X-CSRFToken`。先 `GET /api/session` 获取 CSRF；后台登录会更新 token。接口错误为 `{"error":"中文提示"}`，不回显原始输入。用户不注册、不登录本系统。
 
-错误格式：`{"error":"可展示的中文提示"}`。主要状态码：400 输入或业务校验失败；401 未登录/后台验证过期；403 越权/CSRF；409 重复记录或版本冲突；413 请求过大；415 类型错误；429 限速；503 数据库繁忙。未知程序错误返回通用服务器错误，不把内部异常暴露给前端。
+## 用户端（仅首页一个页面）
 
-## 用户
-
-| 接口 | 用途 |
+| 路径 | 方法与请求 |
 | --- | --- |
-| `GET /api/session` | 当前账号、角色、CSRF、客服说明 |
-| `POST /api/register` | `username`、`password`；用户名转小写，密码至少 12 位 |
-| `POST /api/login` | `username`、`password`；管理员额外提供 `totp` |
-| `POST /api/logout` | 退出，清理 session |
-| `GET /api/catalog` | 仅 GPT / Claude 的已上架方案，售价单位为整数分 |
-| `GET /api/purchases?page=1` | 当前用户购卡申请，分页 |
-| `POST /api/purchases` | `product_id`、UUID `request_key`，价格以服务器为准 |
-| `POST /api/redeem` | `code`、公开 `account`、`platform`（GPT / Claude）、`acknowledged: true`、UUID `request_key` |
-| `GET /api/orders?page=1` | 当前用户充值订单与统计，分页 |
+| `/api/session` | GET：CSRF、公开客服文字、当前后台身份（如有） |
+| `/api/redemption/verify` | POST：`code`，验证未使用卡密，浏览器获得 10 分钟提交许可 |
+| `/api/redemption/preview` | POST：`session_json`，需要上述许可，返回邮箱/账户 ID/套餐/登录类型；不存储、不消耗卡密、不向官方发请求 |
+| `/api/redemption/submit` | POST：`session_json`、`consent:true`、UUID `request_key`；核销并建单，返回脱敏结果 |
+| `/api/redemption/state` | GET：本浏览器的已验证卡或订单状态，无 Session 凭证 |
+| `/api/redemption/reset` | POST：清除此浏览器的卡密许可与查询入口 |
 
-每次新的购卡或兑换生成新的 UUID `request_key`；相同业务的网络重试复用同一 UUID 与完全相同的业务内容。相同 key 配不同用户、商品、卡密或账户会拒绝。所有单笔数据通过当前用户过滤，无法从 URL 访问他人订单。
+JSON 需包含 `user.email`、UUID `account.id`、有效格式 `accessToken`、未来且带时区的 `expires`。可选 `sessionToken` 是网页登录 Cookie，不能用 accessToken 代替。只解析格式，不认证签名或令牌有效性。Cookie 与必要元数据在最终提交后加密保存，accessToken 不保存。
 
-兑换的 `account` 仅支持 3–128 位英文、数字、`@._+-`，不支持链接或控制字符。格式校验不等于账户真实性校验，运营人员仍需核实目标平台与账户。
+同一建单请求网络重试复用 UUID；卡密不能生成多单。所有详情查询绑定浏览器 session，不接受 URL 中指定用户订单。
 
-分页返回 `items`、`page`、`pages`、`total`，每页 15 条。订单额外返回 `stats`。
+## 管理员（独立 `/admin`）
 
-## 运营（需要 staff + 最近 15 分钟内完成 MFA）
-
-| 接口 | 请求内容 / 用途 |
+| 路径 | 方法与请求 |
 | --- | --- |
-| `GET /api/ops/dashboard` | 汇总、商品、分页申请、分页订单、最近 20 条审计 |
-| `POST /api/ops/products` | 新建 / 更新商品；更新携带 UUID `id` |
-| `POST /api/ops/purchases/{id}/issue` | `payment_reference`、整数 `received_cents`、`confirmed: true` |
-| `POST /api/ops/purchases/{id}/reissue` | `confirmed: true`，重置未核销卡密 |
-| `POST /api/ops/purchases/{id}/close` | 关闭未付申请；已发卡退款还需 `reference`、`confirmed: true` |
-| `POST /api/ops/orders/{id}/transition` | `action`、整数 `version`、`confirmed: true`，以及对应的成本/流水/原因 |
+| `/api/admin/login` | POST：`username`、`password`、`totp`；只允许管理员 |
+| `/api/admin/logout` | POST |
+| `/api/ops/dashboard` | GET：分页订单、分页卡密、统计与本账号助手在线状态；query `page`、`cards_page`、`status` |
+| `/api/ops/cards/generate` | POST：`plan`、整数分 `face_cents`、`valid_days` (1–365)、UUID `request_key`；明文卡密仅此响应可见 |
+| `/api/ops/cards/{id}/revoke` | POST：仅作废未兑换卡密 |
+| `/api/ops/orders/{id}` | GET：完整账户邮箱及处理信息，不返回令牌 |
+| `/api/ops/orders/{id}/transition` | POST：`action`、整数 `version`、`confirmed:true` 与相应流水/金额/原因 |
+| `/api/ops/orders/{id}/launch` | POST：`version`、UUID `request_key`；需有会话 Cookie、有效资料和同账号在线助手 |
 
-后台列表 query 参数：`orders_page`、`purchases_page`、`order_status`、`purchase_status`。
+订单 `queued → processing → succeeded`；queued/processing 可转 `refund_pending → refunded`。`start` 接单，`complete` 需正整数分 `cost_cents`、真实唯一支付 `reference`，`refund` 需用户可见 `note`，`confirm_refund` 需真实唯一退款 `reference`。每次版本加一，过期版本拒绝；已接手订单仅所属管理员能继续变更。站外实际支付没有自动化。
 
-商品字段：`name`、`platform`、`description`、`target_label`、`target_help`、`sale_cents`、布尔 `active`。平台仅支持 GPT / Claude；ChatGPT、OpenAI、Anthropic 等别名在写入时规范为 GPT / Claude。下架草稿允许 `sale_cents: null`，上架必须设置有效整数售价，不接受浮点、负值、零售价或布尔值。
+## 本地浏览器助手
 
-兑换请求中的平台必须与卡密所属的原购卡申请一致；不一致时不会核销。为兼容已有客户端，未提供 `platform` 的旧请求仍以卡密绑定的服务为准。历史商品或已付款记录不会被删除，其他平台的新商品不会出现在目录中，也无法提交新的购卡申请。
+每个接口都要求 session 登录 + 新鲜 MFA + CSRF，不使用长期 API key。
 
-### 充值状态机
+- `POST /api/ops/browser/register`：建立绑定到当前 session 的 `agent_id`。
+- `POST /api/ops/browser/heartbeat`：携带 `agent_id` 保持在线。
+- `POST /api/ops/browser/claim`：携带 `agent_id`，同账号、同 session 才能一次领取待打开任务。仅此响应下发固定目标所需的单次会话 Cookie，不给网页导出文件。
+- `POST /api/ops/browser/report`：`agent_id`、`launch_id`、`status`（opened / failed / closed），报告窗口处理，不代表支付。
 
-```text
-queued → processing → succeeded
-   │          │
-   └──────────┴──→ refund_pending → refunded
-```
-
-- `start`：仅 `queued` → `processing`。
-- `complete`：仅 `processing` → `succeeded`，提供正整数 `cost_cents` 和平台唯一流水 `reference`。
-- `refund`：仅 `queued` / `processing` → `refund_pending`，提供用户可见的 `note`。
-- `confirm_refund`：仅 `refund_pending` → `refunded`，提供真实唯一退款流水 `reference`。
-- 每次变更携带上次查询到的 `version`，成功后版本加 1。版本过期返回 409，必须刷新检查，不能盲目重试实际支付。
-- 成功充值不允许再次开始、再次完成或通过此状态机退款；需要付款后的争议处理时应先核实平台真实账单，另行扩展售后流程。
-
-`issue` 和 `reissue` 成功响应包含一次性的完整 `code`。API 不提供找回完整卡密的接口。响应未知时先查申请状态，避免重复收款。
-
-`GET /healthz` 只报告进程存活，不包含用户、数据库连接或配置，不是数据库就绪检查。
+网页发起任务有效期 60 秒，领取后校验/打开有效期 180 秒。过期、转退款、已完成或凭证过期时禁止继续下发。助手按实际官方返回的邮箱与账户 ID 双重核对，再打开固定账单地址，不执行用户提供的任何 URL。

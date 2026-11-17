@@ -16,7 +16,7 @@ origin.internal {
 	respond @unauthorized 403
 	encode zstd gzip
 	request_body {
-		max_size 16KB
+		max_size 256KB
 	}
 	reverse_proxy app:8000 {
 		header_up Host {$SITE_DOMAIN}

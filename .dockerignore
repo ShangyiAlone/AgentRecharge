@@ -9,3 +9,9 @@ staticfiles
 backups
 tests
 .github
+.chatgpt-auth.json
+.chatgpt-profile
+.session-profiles
+session-*.json
+*.log
+._*

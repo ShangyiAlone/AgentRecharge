@@ -19,6 +19,7 @@ PASSWORD = 'River!Lantern88-Copper'
 TOTP_SECRET = base64.b32encode(b'01234567890123456789').decode()
 
 
+@override_settings(ROOT_URLCONF='tests.legacy_urls', DATA_UPLOAD_MAX_MEMORY_SIZE=16384)
 class PlatformTests(TestCase):
     @classmethod
     def setUpTestData(cls):

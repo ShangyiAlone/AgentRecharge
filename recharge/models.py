@@ -122,3 +122,70 @@ class RateBucket(models.Model):
 class DailyExposure(models.Model):
     day = models.DateField(unique=True)
     redeemed_cents = models.PositiveBigIntegerField(default=0)
+
+
+class RedeemCard(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    issued_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    issue_key = models.UUIDField(unique=True)
+    code_digest = models.CharField(max_length=64, unique=True)
+    hint = models.CharField(max_length=6)
+    plan = models.CharField(max_length=80)
+    face_cents = models.PositiveIntegerField()
+    status = models.CharField(max_length=12, default='active', choices=[('active', '未使用'), ('redeemed', '已兑换'), ('revoked', '已作废')])
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['status', '-created_at'])]
+        constraints = [models.CheckConstraint(condition=Q(face_cents__gt=0), name='redeem_card_positive_value'),
+                       models.CheckConstraint(condition=Q(status__in=['active', 'redeemed', 'revoked']), name='redeem_card_valid_state')]
+
+
+class RedemptionOrder(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    card = models.OneToOneField(RedeemCard, on_delete=models.PROTECT)
+    request_key = models.UUIDField(unique=True)
+    email_encrypted = models.TextField()
+    identity_digest = models.CharField(max_length=64)
+    session_encrypted = models.TextField(blank=True)
+    credential_expires_at = models.DateTimeField()
+    login_mode = models.CharField(max_length=16, choices=[('cookie', '可尝试恢复'), ('access_token', '仅账户资料')])
+    plan_type = models.CharField(max_length=40, blank=True)
+    status = models.CharField(max_length=20, default='queued', choices=Order.State.choices)
+    assigned_to = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT)
+    version = models.PositiveIntegerField(default=0)
+    browser_status = models.CharField(max_length=20, blank=True)
+    browser_verified_at = models.DateTimeField(null=True, blank=True)
+    cost_cents = models.PositiveIntegerField(null=True, blank=True)
+    payment_reference = models.CharField(max_length=120, null=True, blank=True, unique=True)
+    refund_reference = models.CharField(max_length=120, null=True, blank=True, unique=True)
+    note = models.CharField(max_length=240, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['status', '-created_at'])]
+        constraints = [
+            models.CheckConstraint(condition=Q(status__in=Order.State.values), name='redemption_valid_state'),
+            models.CheckConstraint(condition=~Q(status='succeeded') | Q(cost_cents__isnull=False, cost_cents__gt=0, payment_reference__isnull=False), name='redemption_paid_has_receipt'),
+            models.CheckConstraint(condition=~Q(status='refunded') | Q(refund_reference__isnull=False), name='redemption_refund_has_receipt'),
+        ]
+
+
+class BrowserAgent(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    session_digest = models.CharField(max_length=64)
+    last_seen_at = models.DateTimeField(auto_now=True)
+
+
+class BrowserLaunch(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    order = models.ForeignKey(RedemptionOrder, on_delete=models.PROTECT)
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    agent = models.ForeignKey(BrowserAgent, null=True, on_delete=models.SET_NULL)
+    request_key = models.UUIDField(unique=True)
+    status = models.CharField(max_length=12, default='pending')
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)

@@ -1,0 +1,341 @@
+import base64
+import json
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from threading import Barrier
+from unittest.mock import MagicMock
+
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.db import OperationalError, connections, transaction, IntegrityError
+from django.test import Client, TestCase, TransactionTestCase, override_settings
+from django.utils import timezone
+
+from recharge import redemption as svc
+from recharge.models import AuditEvent, BrowserAgent, BrowserLaunch, RedeemCard, RedemptionOrder
+from recharge.security import Problem, decrypt, digest, encrypt, totp_code
+from scripts.fulfillment_browser import Api, open_order, verified_identity
+
+PASSWORD = 'River!Lantern88-Copper'
+TOTP_SECRET = base64.b32encode(b'01234567890123456789').decode()
+
+
+def example_session(cookie=True):
+    data = {'user': {'email': 'friend@example.com'}, 'account': {'id': 'b6c87da6-71e8-4fe3-a0fb-3753f145edc1', 'planType':'free'},
+        'accessToken':'example-access-token-'+'a'*80, 'expires':(timezone.now()+timedelta(hours=12)).isoformat(),
+        'WARNING_BANNER':'untrusted content', 'url':'https://untrusted.invalid/do-not-fetch', 'features':{'irrelevant':True}}
+    if cookie:
+        data['sessionToken']='example-session-cookie-'+'b'*100
+    return data
+
+
+class GuestTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        from recharge.models import OperatorSecurity
+        cls.operator=get_user_model().objects.create_user('operator',password=PASSWORD,is_staff=True)
+        cls.other=get_user_model().objects.create_user('otheroperator',password=PASSWORD,is_staff=True)
+        cls.regular=get_user_model().objects.create_user('ordinary',password=PASSWORD)
+        OperatorSecurity.objects.create(user=cls.operator,totp_encrypted=encrypt(TOTP_SECRET))
+
+    def post(self,path,data=None,client=None):
+        return (client or self.client).post('/api/'+path,json.dumps(data or {}),content_type='application/json')
+
+    def ops_client(self,user=None):
+        client=Client();client.force_login(user or self.operator)
+        s=client.session;s['operator_mfa_at']=time.time();s.save()
+        return client
+
+    def card(self):
+        return svc.generate_card(self.operator,{'plan':'GPT Plus 测试月卡','face_cents':9900,'request_key':str(uuid.uuid4())})
+
+    def payload(self,cookie=True):
+        return {'session_json':json.dumps(example_session(cookie)), 'request_key':str(uuid.uuid4()), 'consent':True}
+
+    def create_order(self,cookie=True):
+        card,code=self.card()
+        self.post('redemption/verify',{'code':code})
+        payload=self.payload(cookie)
+        response=self.post('redemption/submit',payload)
+        self.assertEqual(response.status_code,200,response.content)
+        return RedemptionOrder.objects.get(pk=response.json()['order']['id']),payload
+
+    def pair(self,client):
+        return self.post('ops/browser/register',{},client).json()['agent_id']
+
+    def launch_payload(self,order):
+        return {'version':order.version,'request_key':str(uuid.uuid4())}
+
+    def test_user_page_has_no_registration_or_navigation(self):
+        r=self.client.get('/')
+        self.assertEqual(r.status_code,200)
+        self.assertNotContains(r,'登录 / 注册')
+        self.assertNotContains(r,'<nav')
+        for path in ['register','login','purchases','catalog','orders','redeem']:
+            self.assertEqual(self.post(path,{}).status_code,404)
+
+    def test_public_state_has_no_order_before_redeeming(self):
+        self.assertEqual(self.client.get('/api/redemption/state').json(),{})
+        self.assertIn('csrf',self.client.get('/api/session').json())
+
+    def test_admin_page_noindex_and_mfa_protected(self):
+        self.assertEqual(self.client.get('/admin')['X-Robots-Tag'],'noindex, nofollow, noarchive')
+        self.assertEqual(self.client.get('/api/ops/dashboard').status_code,401)
+        c=self.ops_client();self.assertEqual(c.get('/api/ops/dashboard').status_code,200)
+        s=c.session;s['operator_mfa_at']=time.time()-901;s.save()
+        self.assertEqual(c.get('/api/ops/dashboard').status_code,401)
+
+    def test_non_staff_cannot_login_to_admin(self):
+        self.assertEqual(self.post('admin/login',{'username':'ordinary','password':PASSWORD,'totp':'123456'}).status_code,401)
+        c=self.ops_client(self.regular)
+        self.assertEqual(c.get('/api/ops/dashboard').status_code,403)
+        self.assertEqual(self.post('ops/cards/generate',{},c).status_code,403)
+
+    def test_admin_login_totp_is_required_and_not_replayed(self):
+        payload={'username':'operator','password':PASSWORD}
+        self.assertEqual(self.post('admin/login',payload).status_code,401)
+        payload['totp']=totp_code(TOTP_SECRET,int(time.time())//30)
+        self.assertEqual(self.post('admin/login',payload).status_code,200)
+        self.assertEqual(self.post('admin/login',payload,Client()).status_code,401)
+
+    def test_generate_card_once_and_store_only_digest(self):
+        c=self.ops_client();p={'plan':'GPT Plus 月卡','face_cents':9900,'request_key':str(uuid.uuid4())}
+        r=self.post('ops/cards/generate',p,c)
+        self.assertEqual(r.status_code,200)
+        code=r.json()['code'];card=RedeemCard.objects.get()
+        self.assertEqual(card.code_digest,digest(code))
+        self.assertNotIn(code,str(list(RedeemCard.objects.values())))
+        self.assertEqual(self.post('ops/cards/generate',p,c).status_code,409)
+        self.assertEqual(RedeemCard.objects.count(),1)
+
+    def test_card_generation_amount_and_expiry_validation(self):
+        c=self.ops_client()
+        for value in [True,-1,0,9900.0,500001]:
+            self.assertEqual(self.post('ops/cards/generate',{'plan':'GPT Plus','face_cents':value,'request_key':str(uuid.uuid4())},c).status_code,400)
+        self.assertEqual(self.post('ops/cards/generate',{'plan':'GPT Plus','face_cents':9900,'valid_days':0,'request_key':str(uuid.uuid4())},c).status_code,400)
+
+    def test_verify_does_not_consume_card(self):
+        card,code=self.card()
+        self.assertEqual(self.post('redemption/verify',{'code':code.lower()}).status_code,200)
+        card.refresh_from_db();self.assertEqual(card.status,'active')
+        self.assertFalse(RedemptionOrder.objects.exists())
+        self.assertIn('card',self.client.get('/api/redemption/state').json())
+
+    def test_invalid_revoked_and_expired_codes_fail(self):
+        card,code=self.card()
+        self.assertEqual(self.post('redemption/verify',{'code':'invalid'}).status_code,400)
+        RedeemCard.objects.filter(pk=card.pk).update(expires_at=timezone.now()-timedelta(seconds=1))
+        self.assertEqual(self.post('redemption/verify',{'code':code}).status_code,400)
+        RedeemCard.objects.filter(pk=card.pk).update(expires_at=timezone.now()+timedelta(days=1),status='revoked')
+        self.assertEqual(self.post('redemption/verify',{'code':code}).status_code,400)
+
+    def test_card_rate_limit_cannot_be_bypassed_with_forwarded_ip(self):
+        for n in range(30):
+            self.client.post('/api/redemption/verify','{}',content_type='application/json',HTTP_X_FORWARDED_FOR=f'10.0.0.{n}')
+        self.assertEqual(self.post('redemption/verify',{}).status_code,429)
+
+    def test_no_preview_or_submission_without_verified_card(self):
+        p=self.payload()
+        self.assertEqual(self.post('redemption/preview',p).status_code,401)
+        self.assertEqual(self.post('redemption/submit',p).status_code,401)
+
+    def test_grant_is_browser_bound_and_expires(self):
+        _,code=self.card();self.post('redemption/verify',{'code':code})
+        self.assertEqual(self.post('redemption/submit',self.payload(),Client()).status_code,401)
+        s=self.client.session;s['redemption_grant']['expires']=time.time()-1;s.save()
+        self.assertEqual(self.post('redemption/preview',self.payload()).status_code,401)
+
+    def test_preview_redacts_tokens_and_does_not_store_or_consume(self):
+        card,code=self.card();self.post('redemption/verify',{'code':code})
+        p=self.payload();r=self.post('redemption/preview',p)
+        self.assertEqual(r.status_code,200)
+        self.assertEqual(r.json()['account']['email'],'friend@example.com')
+        self.assertFalse(r.json()['account']['identity_verified'])
+        self.assertNotIn('example-session-cookie',r.content.decode())
+        self.assertNotIn('accessToken',r.content.decode())
+        self.assertFalse(RedemptionOrder.objects.exists())
+        card.refresh_from_db();self.assertEqual(card.status,'active')
+
+    def test_parser_rejects_missing_expired_or_malformed_data(self):
+        examples=['{}','[]','{incomplete',json.dumps({'user':None}),json.dumps(example_session()|{'expires':'invalid'})]
+        examples.append(json.dumps(example_session()|{'expires':(timezone.now()-timedelta(hours=1)).isoformat()}))
+        bad=example_session();bad['account']['id']='not-a-uuid';examples.append(json.dumps(bad))
+        bad=example_session();bad['user']['email']='invalid';examples.append(json.dumps(bad))
+        for raw in examples:
+            with self.assertRaises(Problem):svc.parse_session(raw)
+        with self.assertRaises(Problem):svc.parse_session('a'*131073)
+
+    def test_submit_encrypts_cookie_discards_unused_fields_and_access_token(self):
+        order,p=self.create_order()
+        card=order.card;card.refresh_from_db();self.assertEqual(card.status,'redeemed')
+        self.assertEqual(order.login_mode,'cookie')
+        bundle=json.loads(decrypt(order.session_encrypted))
+        self.assertIn('sessionToken',bundle)
+        self.assertNotIn('accessToken',bundle)
+        self.assertNotIn('features',bundle)
+        self.assertNotIn('url',bundle)
+        self.assertNotIn('example-session-cookie',order.session_encrypted)
+        self.assertNotIn('example-session-cookie',str(list(AuditEvent.objects.values())))
+        self.assertLessEqual(order.credential_expires_at,timezone.now()+timedelta(hours=6))
+        self.assertNotIn('session_encrypted',self.client.get('/api/redemption/state').content.decode())
+
+    def test_submit_requires_explicit_consent(self):
+        card,code=self.card();self.post('redemption/verify',{'code':code})
+        self.assertEqual(self.post('redemption/submit',self.payload()|{'consent':False}).status_code,400)
+        card.refresh_from_db();self.assertEqual(card.status,'active')
+
+    def test_submit_retries_are_idempotent_and_card_single_use(self):
+        order,p=self.create_order()
+        self.assertEqual(self.post('redemption/submit',p).json()['order']['id'],str(order.pk))
+        self.assertEqual(self.post('redemption/submit',p|{'request_key':str(uuid.uuid4())}).status_code,409)
+        self.assertEqual(RedemptionOrder.objects.count(),1)
+
+    def test_public_receipt_is_only_visible_to_its_browser(self):
+        order,_=self.create_order()
+        response=self.client.get('/api/redemption/state').json()['order']
+        self.assertNotEqual(response['email'],'friend@example.com')
+        self.assertEqual(Client().get('/api/redemption/state').json(),{})
+        self.assertEqual(self.client.get('/api/ops/orders/'+str(order.pk)).status_code,401)
+
+    def test_reset_clears_public_receipt(self):
+        self.create_order();self.post('redemption/reset',{})
+        self.assertEqual(self.client.get('/api/redemption/state').json(),{})
+
+    def test_full_operator_flow_and_cleanup(self):
+        order,_=self.create_order()
+        c=self.ops_client()
+        start={'action':'start','version':0,'confirmed':True}
+        self.assertEqual(self.post(f'ops/orders/{order.pk}/transition',start,c).status_code,200)
+        payload={'action':'complete','version':1,'cost_cents':8000,'reference':'real-test-payment','confirmed':True}
+        self.assertEqual(self.post(f'ops/orders/{order.pk}/transition',payload,c).status_code,200)
+        order.refresh_from_db();self.assertEqual(order.session_encrypted,'')
+        self.assertEqual(c.get('/api/ops/dashboard').json()['stats']['profit_cents'],1900)
+        self.assertEqual(self.post(f'ops/orders/{order.pk}/transition',payload|{'version':2},c).status_code,409)
+
+    def test_other_operator_cannot_complete_claimed_order(self):
+        order,_=self.create_order();svc.change_order(self.operator,order.pk,{'action':'start','version':0,'confirmed':True})
+        with self.assertRaises(Problem):svc.change_order(self.other,order.pk,{'action':'complete','version':1,'confirmed':True,'cost_cents':8000,'reference':'test-reference'})
+
+    def test_refund_clears_credentials_immediately(self):
+        order,_=self.create_order()
+        svc.change_order(self.operator,order.pk,{'action':'refund','version':0,'confirmed':True,'note':'测试，未实际支付'})
+        order.refresh_from_db();self.assertEqual(order.session_encrypted,'')
+        svc.change_order(self.operator,order.pk,{'action':'confirm_refund','version':1,'confirmed':True,'reference':'refund-test-reference'})
+        order.refresh_from_db();self.assertEqual(order.status,'refunded')
+
+    def test_cleanup_wipes_expired_unfinished_credentials(self):
+        order,_=self.create_order()
+        RedemptionOrder.objects.filter(pk=order.pk).update(credential_expires_at=timezone.now()-timedelta(seconds=1))
+        call_command('cleanup_security',verbosity=0)
+        order.refresh_from_db();self.assertEqual(order.session_encrypted,'')
+
+    def test_access_token_only_is_not_treated_as_a_browser_cookie(self):
+        order,_=self.create_order(False);c=self.ops_client();self.pair(c)
+        r=self.post(f'ops/orders/{order.pk}/launch',self.launch_payload(order),c)
+        self.assertEqual(r.status_code,409);self.assertIn('accessToken',r.json()['error'])
+        self.assertFalse(BrowserLaunch.objects.exists())
+
+    def test_launch_requires_connected_helper_and_fresh_credentials(self):
+        order,_=self.create_order();c=self.ops_client()
+        self.assertEqual(self.post(f'ops/orders/{order.pk}/launch',self.launch_payload(order),c).status_code,409)
+        self.pair(c)
+        RedemptionOrder.objects.filter(pk=order.pk).update(credential_expires_at=timezone.now()-timedelta(seconds=1))
+        self.assertEqual(self.post(f'ops/orders/{order.pk}/launch',self.launch_payload(order),c).status_code,409)
+
+    def test_helper_pair_claim_once_report_and_no_public_token_export(self):
+        order,_=self.create_order();c=self.ops_client();agent=self.pair(c)
+        r=self.post(f'ops/orders/{order.pk}/launch',self.launch_payload(order),c);self.assertEqual(r.status_code,200)
+        job=self.post('ops/browser/claim',{'agent_id':agent},c).json()['job']
+        self.assertTrue(job['sessionToken'].startswith('example-session-cookie'))
+        self.assertNotIn('accessToken',job)
+        self.assertIsNone(self.post('ops/browser/claim',{'agent_id':agent},c).json()['job'])
+        self.assertEqual(self.post('ops/browser/report',{'agent_id':agent,'launch_id':job['id'],'status':'opened'},c).status_code,200)
+        order.refresh_from_db();self.assertIsNotNone(order.browser_verified_at)
+        self.assertEqual(self.client.get(f'/api/ops/orders/{order.pk}/session').status_code,404)
+
+    def test_pairing_cannot_be_used_from_different_session_or_operator(self):
+        c=self.ops_client();agent=self.pair(c)
+        self.assertEqual(self.post('ops/browser/claim',{'agent_id':agent},self.ops_client()).status_code,403)
+        self.assertEqual(self.post('ops/browser/claim',{'agent_id':agent},self.ops_client(self.other)).status_code,403)
+        self.assertEqual(self.post('ops/browser/claim',{'agent_id':agent}).status_code,401)
+
+    def test_launch_does_not_duplicate_and_cannot_claim_after_refund(self):
+        order,_=self.create_order();c=self.ops_client();agent=self.pair(c)
+        self.post(f'ops/orders/{order.pk}/launch',self.launch_payload(order),c)
+        order.refresh_from_db()
+        self.assertEqual(self.post(f'ops/orders/{order.pk}/launch',self.launch_payload(order),c).status_code,409)
+        svc.change_order(self.operator,order.pk,{'action':'refund','version':order.version,'confirmed':True,'note':'测试停止，尚未支付'})
+        self.assertIsNone(self.post('ops/browser/claim',{'agent_id':agent},c).json()['job'])
+
+    def test_database_rejects_paid_order_without_receipt(self):
+        order,_=self.create_order()
+        with self.assertRaises(IntegrityError),transaction.atomic():
+            RedemptionOrder.objects.filter(pk=order.pk).update(status='succeeded')
+
+    @override_settings(DAILY_REDEEM_LIMIT_CENTS=1)
+    def test_daily_cap_does_not_consume_card(self):
+        card,code=self.card();self.post('redemption/verify',{'code':code})
+        self.assertEqual(self.post('redemption/submit',self.payload()).status_code,409)
+        card.refresh_from_db();self.assertEqual(card.status,'active')
+
+    def test_csrf_enforced_and_cross_origin_denied(self):
+        c=Client(enforce_csrf_checks=True);_,code=self.card()
+        self.assertEqual(self.post('redemption/verify',{'code':code},c).status_code,403)
+        token=c.get('/api/session').json()['csrf']
+        r=c.post('/api/redemption/verify',json.dumps({'code':code}),content_type='application/json',HTTP_X_CSRFTOKEN=token,HTTP_ORIGIN='https://attacker.invalid')
+        self.assertEqual(r.status_code,403)
+        r=c.post('/api/redemption/verify',json.dumps({'code':code}),content_type='application/json',HTTP_X_CSRFTOKEN=token)
+        self.assertEqual(r.status_code,200)
+
+    def test_response_headers_and_body_limit(self):
+        r=self.client.get('/api/session');self.assertIn('no-store',r['Cache-Control']);self.assertTrue(r.cookies['csrftoken']['httponly'])
+        self.assertIn("frame-ancestors 'none'",r['Content-Security-Policy'])
+        self.assertEqual(self.client.post('/api/redemption/verify','x'*270000,content_type='application/json').status_code,413)
+        self.assertEqual(self.client.get('/api/redemption/verify').status_code,405)
+        self.assertEqual(self.client.post('/api/redemption/verify',{}).status_code,415)
+
+
+class CompanionTests(TestCase):
+    def test_remote_http_and_credential_urls_are_rejected(self):
+        for server in ['http://example.com','https://user:pass@example.com','https://example.com/path','https://example.com?token=x']:
+            with self.assertRaises(ValueError):Api(server)
+        self.assertEqual(Api('http://localhost:8000').server,'http://localhost:8000')
+
+    def test_identity_requires_both_email_and_account(self):
+        expected={'email':'friend@example.com','account_id':'abc'}
+        self.assertTrue(verified_identity({'email':'FRIEND@example.com','account_id':'abc'},expected))
+        self.assertFalse(verified_identity({'email':'friend@example.com','account_id':'other'},expected))
+        self.assertFalse(verified_identity(None,expected))
+
+    def test_browser_restores_only_fixed_host_and_checks_identity_before_billing(self):
+        browser=MagicMock();context=browser.new_context.return_value;page=context.new_page.return_value
+        page.url='https://chatgpt.com/settings/billing'
+        job={'email':'friend@example.com','account_id':'abc','sessionToken':'synthetic-cookie', 'expires':(timezone.now()+timedelta(hours=1)).isoformat()}
+        page.evaluate.return_value={'email':'friend@example.com','account_id':'abc'}
+        result,_=open_order(browser,job)
+        self.assertIs(result,context)
+        self.assertEqual(context.add_cookies.call_args.args[0][0]['domain'],'.chatgpt.com')
+        self.assertEqual(page.goto.call_args_list[0].args[0],'https://chatgpt.com/robots.txt')
+        self.assertEqual(page.goto.call_args_list[-1].args[0],'https://chatgpt.com/settings/billing')
+        page.evaluate.return_value={'email':'wrong@example.com','account_id':'abc'}
+        with self.assertRaises(ValueError):open_order(browser,job)
+        context.close.assert_called()
+
+
+class GuestConcurrencyTests(TransactionTestCase):
+    def test_parallel_redemption_creates_one_order(self):
+        operator=get_user_model().objects.create_user('concurrent',is_staff=True)
+        card,_=svc.generate_card(operator,{'plan':'GPT Plus','face_cents':9900,'request_key':str(uuid.uuid4())})
+        raw=json.dumps(example_session());barrier=Barrier(2)
+        def attempt(_):
+            connections.close_all()
+            try:
+                barrier.wait(timeout=10)
+                svc.submit_session(card.pk,{'session_json':raw,'request_key':str(uuid.uuid4()),'consent':True})
+                return True
+            except (Problem,OperationalError):return False
+            finally:connections.close_all()
+        with ThreadPoolExecutor(max_workers=2) as pool:results=list(pool.map(attempt,range(2)))
+        self.assertEqual(sum(results),1);self.assertEqual(RedemptionOrder.objects.count(),1)

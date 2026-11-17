@@ -15,3 +15,5 @@ backups/
 .chatgpt-profile/
 .session-profiles/
 session-*.json
+*.log
+._*

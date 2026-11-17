@@ -1,0 +1,284 @@
+"""Guest card redemption. No platform request is made while parsing a Session."""
+import json
+import re
+import secrets
+import uuid
+from datetime import timedelta
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
+from django.db import transaction
+from django.db.models import F
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+
+from .models import BrowserAgent, BrowserLaunch, DailyExposure, RedeemCard, RedemptionOrder
+from .security import Problem, cents_field, decrypt, digest, encrypt, text_field
+from .services import audit, request_uuid
+
+TERMINAL = ('succeeded', 'refunded')
+
+
+def parse_session(raw):
+    if not isinstance(raw, str) or not 2 <= len(raw.encode('utf-8')) <= 131072:
+        raise Problem('请粘贴完整 Session JSON，大小不得超过 128KB。')
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise Problem('Session JSON 无法解析，请确认复制了完整内容。')
+    if not isinstance(data, dict):
+        raise Problem('Session 必须是 JSON 对象。')
+    user, account = data.get('user'), data.get('account')
+    if not isinstance(user, dict) or not isinstance(account, dict):
+        raise Problem('Session 缺少 user 或 account 对象。')
+    email = user.get('email')
+    if not isinstance(email, str) or len(email) > 254:
+        raise Problem('Session 中没有有效的账户邮箱。')
+    try:
+        validate_email(email)
+        account_id = str(uuid.UUID(str(account.get('id', ''))))
+    except (ValidationError, ValueError, TypeError):
+        raise Problem('Session 中的邮箱或 account.id 格式不正确。')
+    access = data.get('accessToken')
+    if not isinstance(access, str) or not re.fullmatch(r'[A-Za-z0-9._~+/%=\-]{40,16000}', access):
+        raise Problem('Session 缺少有效格式的 accessToken。')
+    expiry = data.get('expires')
+    try:
+        expiry = parse_datetime(expiry) if isinstance(expiry, str) else None
+    except ValueError:
+        expiry = None
+    if not expiry or timezone.is_naive(expiry) or expiry <= timezone.now():
+        raise Problem('Session 缺少有效到期时间，或已经过期。请重新获取。')
+    cookie = data.get('sessionToken')
+    if cookie is not None and (not isinstance(cookie, str) or not re.fullmatch(r'[A-Za-z0-9._~+/%=\-]{40,16000}', cookie)):
+        raise Problem('sessionToken 格式不正确。不要用 accessToken 代替。')
+    plan = account.get('planType', 'unknown')
+    if not isinstance(plan, str) or not re.fullmatch(r'[A-Za-z0-9_\-]{1,40}', plan):
+        plan = 'unknown'
+    # Deliberately discard warnings, feature flags, URLs, cookies on other hosts, etc.
+    bundle = {'email': email, 'account_id': account_id,
+              'expires': expiry.isoformat(), 'plan_type': plan}
+    if cookie:
+        bundle['sessionToken'] = cookie
+    return bundle
+
+
+def session_summary(bundle):
+    return {'email': bundle['email'], 'account_id': bundle['account_id'],
+            'plan_type': bundle['plan_type'], 'expires': bundle['expires'],
+            'login_mode': 'cookie' if bundle.get('sessionToken') else 'access_token',
+            'identity_verified': False}
+
+
+def card_json(card):
+    return {'id': str(card.pk), 'plan': card.plan, 'face_cents': card.face_cents,
+            'hint': card.hint, 'status': card.status, 'expires_at': card.expires_at.isoformat(),
+            'created_at': card.created_at.isoformat()}
+
+
+def order_json(order, operator=False):
+    email = decrypt(order.email_encrypted)
+    result = {'id': str(order.pk), 'plan': order.card.plan, 'status': order.status,
+              'email': email if operator else email[:1] + '***@' + email.rsplit('@', 1)[1],
+              'created_at': order.created_at.isoformat(), 'note': order.note}
+    if operator:
+        result.update(face_cents=order.card.face_cents, version=order.version,
+                      login_mode=order.login_mode, plan_type=order.plan_type,
+                      credential_available=bool(order.session_encrypted and order.credential_expires_at > timezone.now()),
+                      credential_expires_at=order.credential_expires_at.isoformat(),
+                      browser_status=order.browser_status, identity_verified=bool(order.browser_verified_at),
+                      assigned_to=order.assigned_to.username if order.assigned_to else None,
+                      cost_cents=order.cost_cents, payment_reference=order.payment_reference,
+                      refund_reference=order.refund_reference)
+    return result
+
+
+@transaction.atomic
+def generate_card(actor, data):
+    key = request_uuid(data)
+    if RedeemCard.objects.filter(issue_key=key).exists():
+        raise Problem('此生成请求已完成。明文只显示一次，丢失后请作废旧卡再生成。', 409)
+    plan = text_field(data, 'plan', 2, 80)
+    value = cents_field(data, 'face_cents')
+    days = data.get('valid_days', 30)
+    if type(days) is not int or not 1 <= days <= 365:
+        raise Problem('有效期必须为 1–365 天。')
+    raw = 'AR-' + secrets.token_hex(20).upper()
+    card = RedeemCard.objects.create(issued_by=actor, issue_key=key, code_digest=digest(raw), hint=raw[-6:],
+                                   plan=plan, face_cents=value, expires_at=timezone.now() + timedelta(days=days))
+    audit(actor, 'card.generated', card, face_cents=value)
+    return card, raw
+
+
+def verify_card(code):
+    if not isinstance(code, str) or not re.fullmatch(r'AR-[0-9A-Fa-f]{40}', code.strip(), re.I):
+        raise Problem('卡密无效、已使用或已过期。')
+    card = RedeemCard.objects.filter(code_digest=digest(code.strip().upper()), status='active', expires_at__gt=timezone.now()).first()
+    if not card:
+        raise Problem('卡密无效、已使用或已过期。')
+    return card
+
+
+@transaction.atomic
+def submit_session(card_id, data):
+    if data.get('consent') is not True:
+        raise Problem('请确认账户归属并同意将会话用于本次人工充值。')
+    bundle = parse_session(data.get('session_json'))
+    key = request_uuid(data)
+    card = RedeemCard.objects.select_for_update().get(pk=card_id)
+    prior = RedemptionOrder.objects.filter(card=card).first()
+    identity = digest(bundle['email'] + ':' + bundle['account_id'])
+    if prior:
+        if prior.request_key == key and prior.identity_digest == identity:
+            return prior
+        raise Problem('卡密已提交，请查看当前页面的处理结果，不要重复提交。', 409)
+    if RedemptionOrder.objects.filter(request_key=key).exists():
+        raise Problem('请求标识冲突。', 409)
+    if card.status != 'active' or card.expires_at <= timezone.now():
+        raise Problem('卡密无效、已使用或已过期。')
+    exposure, _ = DailyExposure.objects.get_or_create(day=timezone.localdate())
+    if not DailyExposure.objects.filter(pk=exposure.pk,
+            redeemed_cents__lte=settings.DAILY_REDEEM_LIMIT_CENTS-card.face_cents
+            ).update(redeemed_cents=F('redeemed_cents') + card.face_cents):
+        raise Problem('今日受理额度已满，请稍后或联系商家。', 409)
+    if not RedeemCard.objects.filter(pk=card.pk, status='active').update(status='redeemed'):
+        raise Problem('卡密已使用。', 409)
+    expires = min(parse_datetime(bundle['expires']), timezone.now() + timedelta(hours=settings.REDEMPTION_SESSION_HOURS))
+    order = RedemptionOrder.objects.create(card=card, request_key=key, email_encrypted=encrypt(bundle['email']),
+        identity_digest=identity, session_encrypted=encrypt(json.dumps(bundle)), credential_expires_at=expires,
+        login_mode='cookie' if bundle.get('sessionToken') else 'access_token', plan_type=bundle['plan_type'])
+    audit(None, 'guest.redeemed', order, card=str(card.pk))
+    return order
+
+
+@transaction.atomic
+def revoke_card(actor, pk):
+    card = RedeemCard.objects.select_for_update().get(pk=pk)
+    if card.status != 'active':
+        raise Problem('只允许作废未使用卡密。', 409)
+    card.status = 'revoked'
+    card.save(update_fields=['status'])
+    audit(actor, 'card.revoked', card)
+
+
+@transaction.atomic
+def change_order(actor, pk, data):
+    order = RedemptionOrder.objects.select_for_update().select_related('card').get(pk=pk)
+    if type(data.get('version')) is not int or data['version'] != order.version:
+        raise Problem('订单已被更新，请刷新后重试。', 409)
+    if order.assigned_to_id and order.assigned_to_id != actor.pk:
+        raise Problem('此订单已由其他管理员接手。', 409)
+    if data.get('confirmed') is not True:
+        raise Problem('请核对真实处理情况后确认。')
+    action, before = data.get('action'), order.status
+    if action == 'start' and before == 'queued':
+        order.status, order.assigned_to = 'processing', actor
+    elif action == 'complete' and before == 'processing':
+        order.cost_cents = cents_field(data, 'cost_cents', maximum=settings.MAX_ORDER_CENTS * 2)
+        order.payment_reference = text_field(data, 'reference', 6)
+        order.status = 'succeeded'
+        order.session_encrypted = ''
+    elif action == 'refund' and before in ('queued', 'processing'):
+        order.status = 'refund_pending'
+        order.assigned_to = actor
+        order.note = text_field(data, 'note', 3, 240)
+        order.session_encrypted = ''
+    elif action == 'confirm_refund' and before == 'refund_pending':
+        order.refund_reference = text_field(data, 'reference', 6)
+        order.status = 'refunded'
+        order.session_encrypted = ''
+    else:
+        raise Problem('不允许此状态变更。', 409)
+    order.version += 1
+    order.save()
+    if order.status in ('succeeded', 'refund_pending', 'refunded'):
+        BrowserLaunch.objects.filter(order=order, status='pending').update(status='cancelled')
+    audit(actor, 'redemption.' + str(action), order, before=before, after=order.status)
+    return order
+
+
+def active_agents(user):
+    return BrowserAgent.objects.filter(operator=user, last_seen_at__gt=timezone.now() - timedelta(seconds=20))
+
+
+@transaction.atomic
+def launch_order(actor, pk, data):
+    order = RedemptionOrder.objects.select_for_update().select_related('card').get(pk=pk)
+    if type(data.get('version')) is not int or data['version'] != order.version:
+        raise Problem('订单版本已变更，请刷新后重试。', 409)
+    if order.status not in ('queued', 'processing'):
+        raise Problem('此订单已停止履约。', 409)
+    if order.assigned_to_id and order.assigned_to_id != actor.pk:
+        raise Problem('此订单已由其他管理员接手。', 409)
+    if not order.session_encrypted or order.credential_expires_at <= timezone.now():
+        raise Problem('登录资料已清理或过期，请联系用户重新确认。', 409)
+    if order.login_mode != 'cookie':
+        raise Problem('这份 Session 只有 accessToken，不能直接恢复网页登录。需要用户在专用浏览器中完成登录。', 409)
+    if not active_agents(actor).exists():
+        raise Problem('浏览器助手未连接。请先在管理员电脑运行 scripts/fulfillment_browser.py。', 409)
+    if BrowserLaunch.objects.filter(order=order, status__in=['pending', 'claimed'], expires_at__gt=timezone.now()).exists():
+        raise Problem('此订单正在打开，请勿重复操作。', 409)
+    launch = BrowserLaunch.objects.create(order=order, operator=actor, request_key=request_uuid(data),
+                                          expires_at=timezone.now() + timedelta(seconds=60))
+    order.status, order.assigned_to = 'processing', actor
+    order.version += 1
+    order.browser_status = 'pending'
+    order.save()
+    audit(actor, 'browser.requested', order, launch=str(launch.pk))
+    return launch
+
+
+def agent_for_request(user, session_key, agent_id):
+    try:
+        return BrowserAgent.objects.get(pk=uuid.UUID(str(agent_id)), operator=user, session_digest=digest(session_key or ''))
+    except (ValueError, TypeError, BrowserAgent.DoesNotExist):
+        raise Problem('浏览器助手会话无效，请重新连接。', 403)
+
+
+@transaction.atomic
+def claim_launch(user, session_key, agent_id):
+    agent = agent_for_request(user, session_key, agent_id)
+    agent.save(update_fields=['last_seen_at'])
+    # Lock the order first, matching operator transitions, then lock the launch job.
+    pending = BrowserLaunch.objects.filter(operator=user, status='pending', expires_at__gt=timezone.now()).order_by('created_at').first()
+    if not pending:
+        return None
+    order = RedemptionOrder.objects.select_for_update().select_related('card').get(pk=pending.order_id)
+    job = BrowserLaunch.objects.select_for_update().get(pk=pending.pk)
+    if job.status != 'pending' or job.expires_at <= timezone.now():
+        return None
+    if order.status != 'processing' or not order.session_encrypted or order.credential_expires_at <= timezone.now():
+        job.status = 'cancelled'
+        job.save(update_fields=['status'])
+        return None
+    bundle = json.loads(decrypt(order.session_encrypted))
+    if not bundle.get('sessionToken'):
+        raise Problem('缺少可恢复网页登录的 sessionToken。', 409)
+    job.status, job.agent = 'claimed', agent
+    job.expires_at = timezone.now() + timedelta(seconds=180)
+    job.save(update_fields=['status', 'agent', 'expires_at'])
+    audit(user, 'browser.session_handoff', order, launch=str(job.pk))
+    return {'id': str(job.pk), 'order_id': str(order.pk), 'email': bundle['email'],
+            'account_id': bundle['account_id'], 'sessionToken': bundle['sessionToken'],
+            'expires': order.credential_expires_at.isoformat()}
+
+
+@transaction.atomic
+def report_launch(user, session_key, data):
+    agent = agent_for_request(user, session_key, data.get('agent_id'))
+    lookup = BrowserLaunch.objects.get(pk=request_uuid(data, 'launch_id'), operator=user, agent=agent)
+    order = RedemptionOrder.objects.select_for_update().get(pk=lookup.order_id)
+    job = BrowserLaunch.objects.select_for_update().get(pk=lookup.pk)
+    if job.status != 'claimed' or job.expires_at <= timezone.now() or order.status != 'processing':
+        raise Problem('浏览器任务已失效。', 409)
+    status = data.get('status')
+    if status not in ('opened', 'failed', 'closed'):
+        raise Problem('浏览器任务状态无效。')
+    job.status = status
+    job.save(update_fields=['status'])
+    order.browser_status = status
+    if status == 'opened':
+        order.browser_verified_at = timezone.now()
+    order.save(update_fields=['browser_status', 'browser_verified_at'])
+    audit(user, 'browser.' + status, order, launch=str(job.pk))

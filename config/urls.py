@@ -1,23 +1,20 @@
 from django.urls import path
-from recharge import views
+from recharge import guest_views as views
+from recharge.views import health
 
 urlpatterns = [
-    path('', views.index),
-    path('healthz', views.health),
-    path('admin', views.admin_page),
+    path('', views.index), path('admin', views.admin), path('admin/', views.admin), path('healthz', health),
     path('api/session', views.session),
-    path('api/register', views.register),
-    path('api/login', views.sign_in),
-    path('api/logout', views.sign_out),
-    path('api/catalog', views.catalog),
-    path('api/purchases', views.purchases),
-    path('api/orders', views.orders),
-    path('api/redeem', views.redeem),
-    path('api/ops/dashboard', views.ops_dashboard),
-    path('api/ops/products', views.ops_products),
-    path('api/ops/purchases/<uuid:pk>/issue', views.ops_issue),
-    path('api/ops/purchases/<uuid:pk>/close', views.ops_close),
-    path('api/ops/purchases/<uuid:pk>/reissue', views.ops_reissue),
-    path('api/ops/orders/<uuid:pk>/transition', views.ops_transition),
-    path('api/ops/orders/<uuid:pk>/session', views.ops_order_session),
+    path('api/admin/login', views.admin_login), path('api/admin/logout', views.admin_logout),
+    path('api/redemption/state', views.state), path('api/redemption/verify', views.verify),
+    path('api/redemption/preview', views.preview), path('api/redemption/submit', views.submit),
+    path('api/redemption/reset', views.reset),
+    path('api/ops/dashboard', views.dashboard), path('api/ops/cards/generate', views.generate),
+    path('api/ops/cards/<uuid:pk>/revoke', views.revoke),
+    path('api/ops/orders/<uuid:pk>', views.detail),
+    path('api/ops/orders/<uuid:pk>/transition', views.transition),
+    path('api/ops/orders/<uuid:pk>/launch', views.launch),
+    path('api/ops/browser/register', views.agent_register),
+    path('api/ops/browser/heartbeat', views.agent_heartbeat),
+    path('api/ops/browser/claim', views.agent_claim), path('api/ops/browser/report', views.agent_report),
 ]

@@ -109,10 +109,11 @@ if os.environ.get('TRUST_PROXY') == '1':
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 TRUSTED_PROXY_NETWORKS = [ipaddress.ip_network(value.strip()) for value in
                           os.environ.get('TRUSTED_PROXY_CIDRS', '').split(',') if value.strip()]
-DATA_UPLOAD_MAX_MEMORY_SIZE = 16384
+DATA_UPLOAD_MAX_MEMORY_SIZE = 262144
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 20
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 SUPPORT_CONTACT = os.environ.get('SUPPORT_CONTACT', '请通过原购卡渠道联系商家')
 MAX_ORDER_CENTS = int(os.environ.get('MAX_ORDER_CENTS', '500000'))
 DAILY_REDEEM_LIMIT_CENTS = int(os.environ.get('DAILY_REDEEM_LIMIT_CENTS', '1000000'))
 DEFAULT_EXCEPTION_REPORTER_FILTER = 'django.views.debug.SafeExceptionReporterFilter'
+REDEMPTION_SESSION_HOURS = 6
