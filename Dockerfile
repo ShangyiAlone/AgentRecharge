@@ -16,4 +16,4 @@ RUN APP_ENV=production APP_ORIGIN='https://collectstatic.invalid' \
 ENV APP_ENV=production
 USER app
 EXPOSE 8000
-CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "30", "--access-logfile", "-", "--error-logfile", "-"]
+CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "30", "--no-control-socket", "--access-logfile", "-", "--error-logfile", "-"]
