@@ -6,6 +6,9 @@ import getpass
 import http.cookiejar
 import json
 import os
+import re
+import shutil
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -57,10 +60,65 @@ def payment_profile_lock(profile=PAYMENT_PROFILE):
         os.close(fd)
 
 
+def chrome_executable():
+    mac = Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
+    if mac.is_file():
+        return str(mac)
+    for name in ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'):
+        executable = shutil.which(name)
+        if executable:
+            return executable
+    raise ValueError('找不到本机 Chrome，请先安装 Google Chrome。')
+
+
+class NativeChrome:
+    """Own a normal Chrome process in our private profile, never the daily profile."""
+    def __init__(self, profile):
+        self.profile = profile
+        self.process = None
+
+    def start(self, debugging=False):
+        prepare_payment_profile(self.profile)
+        args = [chrome_executable(), f'--user-data-dir={self.profile}',
+                '--no-first-run', '--no-default-browser-check', '--new-window']
+        if debugging:
+            (self.profile / 'DevToolsActivePort').unlink(missing_ok=True)
+            args += ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0']
+        args.append('about:blank' if debugging else 'chrome://settings/payments')
+        # No credentials on the command line, browser output or shared debug port.
+        self.process = subprocess.Popen(args, stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def endpoint(self):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None:
+                raise ValueError('Chrome 已退出，请先关闭旧的付款窗口再重试。')
+            try:
+                lines = (self.profile / 'DevToolsActivePort').read_text().splitlines()
+                if (len(lines) >= 2 and lines[0].isdigit() and 0 < int(lines[0]) < 65536
+                        and re.fullmatch(r'/devtools/browser/[A-Za-z0-9-]+', lines[1])):
+                    return f'ws://127.0.0.1:{lines[0]}{lines[1]}'
+            except FileNotFoundError:
+                pass
+            time.sleep(0.1)
+        raise ValueError('连接付款浏览器超时，请关闭旧窗口后重试。')
+
+    def close(self):
+        if self.process and self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=5)
+
+
 class PaymentContext:
     """Keep Google/payment preferences while cleaning order website sessions."""
-    def __init__(self, context):
+    def __init__(self, context, shutdown=None):
         self.context = context
+        self.shutdown = shutdown
         self.closed = False
         self.origins = set(ORDER_ORIGINS)
         context.on('close', self._on_close)
@@ -116,7 +174,10 @@ class PaymentContext:
             self.clear_order_data()
         finally:
             try:
-                self.context.close()
+                if self.shutdown:
+                    self.shutdown()
+                else:
+                    self.context.close()
             finally:
                 self.closed = True
 
@@ -127,52 +188,54 @@ class PaymentBrowser:
         self.chromium, self.profile = chromium, profile
         self.active = None
         self.failed = False
+        self.native = None
+        self.connection = None
+
+    def _shutdown(self):
+        try:
+            if self.connection:
+                self.connection.close()
+        finally:
+            if self.native:
+                self.native.close()
 
     def new_context(self, **_):
         if self.failed:
             raise ValueError('付款浏览器清理失败，请退出助手后重试。')
         if self.active and not self.active.closed:
             raise ValueError('付款浏览器一次只能处理一个订单。')
-        prepare_payment_profile(self.profile)
-        context = self.chromium.launch_persistent_context(
-            str(self.profile), channel='chrome', headless=False, accept_downloads=False,
-            # Allow manual Chrome account sign-in/sync; retain automation indicators.
-            ignore_default_args=['--disable-sync', '--use-mock-keychain', '--password-store=basic'],
-        )
-        self.active = PaymentContext(context)
+        self.native = NativeChrome(self.profile)
         try:
+            self.native.start(debugging=True)
+            self.connection = self.chromium.connect_over_cdp(self.native.endpoint(), timeout=20000)
+            context = self.connection.contexts[0]
+            self.active = PaymentContext(context, shutdown=self._shutdown)
             self.active.clear_order_data()
         except Exception:
             self.failed = True
-            context.close()
+            self._shutdown()
             raise
         return self.active
 
     def close(self):
-        if self.active:
-            self.active.close()
+        try:
+            if self.active:
+                self.active.close()
+        finally:
+            self._shutdown()
 
 
-def setup_payment_browser(playwright, profile):
-    browser = PaymentBrowser(playwright.chromium, profile)
-    context = browser.new_context()
+def setup_payment_browser(profile):
+    # Manual configuration has no Playwright or debugging connection.
+    browser = NativeChrome(profile)
     try:
-        page = context.pages[0]
-        page.goto('chrome://settings/payments')
+        browser.start()
         print('已打开付款专用 Chrome。点击右上角头像手动登录 Google，再设置「付款方式」自动填充。')
         print('无需在代码或配置文件填写账号、密码或银行卡。配置完成后关闭整个窗口即可。')
         print('如启用 Google 同步，请仅启用需要的付款资料，不同步订单浏览历史和标签页。')
         print('浏览器资料仅保存在本机 .payment-browser/；Google 登录和自动填卡是否可用以实际页面为准。')
-        while not context.closed:
-            try:
-                page.wait_for_timeout(1000)
-            except Exception:
-                if context.closed:
-                    break
-                if context.pages:
-                    page = context.pages[0]
-                else:
-                    break
+        print('这是普通独立 Chrome 配置窗口；配置阶段不连接自动化助手。关闭整个窗口或 Ctrl+C 结束。')
+        browser.process.wait()
     finally:
         browser.close()
 
@@ -342,9 +405,8 @@ def main():
         parser.error('运行助手需要 --server；首次配置可单独使用 --setup-payment-browser。')
     try:
         if args.setup_payment_browser:
-            from playwright.sync_api import sync_playwright
-            with payment_profile_lock() as profile, sync_playwright() as p:
-                setup_payment_browser(p, profile)
+            with payment_profile_lock() as profile:
+                setup_payment_browser(profile)
         else:
             run(Api(args.server), args.browser_mode)
     except KeyboardInterrupt:

@@ -71,13 +71,19 @@ uv pip install --python .venv/bin/python --require-hashes -r requirements-browse
 .venv/bin/python scripts/fulfillment_browser.py --setup-payment-browser
 ```
 
+配置命令直接启动普通 Chrome，使用独立资料目录，不开启调试连接，也不加载 Playwright。你可以像指纹浏览器的独立环境一样使用这个固定配置，但本工具不伪造指纹。
+
 在新开的 Chrome 中，点击右上角头像手动登录自己的 Google 账号，在「设置 → 自动填充和密码 → 付款方式」配置付款资料，完成后关闭整个窗口。如选择同步，仅启用需要的付款资料，不同步客户订单的历史记录和标签页。Google 可能要求额外验证；本工具不代填 Google 密码或绕过验证，登录和自动填卡是否可用需在本机确认。
+
+日常接单时，助手启动同一资料目录的 Chrome，通过仅监听本机的随机调试端口连接，核对账户并打开账单页。这个阶段仍有程序控制，不能保证 Google 或支付平台不触发额外验证。
 
 之后每天启动：
 
 ```bash
 .venv/bin/python scripts/fulfillment_browser.py --server https://ai.ringguard.app --browser-mode payment
 ```
+
+先关闭旧版助手及付款窗口，再运行首次配置。原有 `.payment-browser/` 可以继续使用，无需把账号写入任何配置文件。
 
 - 同一份付款资料目录一次只允许一个配置窗口或助手进程使用。付款模式一次只领取一个订单；请先在后台登记本单结果、等待窗口关闭，再打开下一单。
 - Google 登录、Chrome 付款设置保存在本机 `.payment-browser/`，目录权限为 `700`，不复用日常 Chrome profile，不上传这些资料到服务器。该目录被 Git 和 Docker 构建排除。

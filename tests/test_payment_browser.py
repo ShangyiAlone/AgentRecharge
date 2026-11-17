@@ -11,7 +11,7 @@ from django.test import SimpleTestCase
 
 from scripts.fulfillment_browser import (
     PaymentBrowser, PaymentContext, google_host, open_order,
-    main, payment_profile_lock, prepare_payment_profile, run,
+    main, payment_profile_lock, prepare_payment_profile, run, NativeChrome, setup_payment_browser,
 )
 
 
@@ -95,36 +95,35 @@ class PaymentContextTests(SimpleTestCase):
         payment.close()
         context.close.assert_called_once()
 
-    @patch('scripts.fulfillment_browser.prepare_payment_profile')
-    def test_payment_context_is_serial_and_retains_sync_and_real_keychain(self, prepare):
+    @patch('scripts.fulfillment_browser.NativeChrome')
+    def test_payment_context_is_serial_and_connects_only_owned_browser(self, native):
         chromium = MagicMock()
-        raw = chromium.launch_persistent_context.return_value
+        raw = chromium.connect_over_cdp.return_value.contexts[0]
         raw.cookies.return_value = []
+        native.return_value.endpoint.return_value = 'ws://127.0.0.1:12345/devtools/browser/synthetic'
         browser = PaymentBrowser(chromium, Path('/synthetic-profile'))
         first = browser.new_context()
         with self.assertRaises(ValueError):
             browser.new_context()
-        self.assertEqual(chromium.launch_persistent_context.call_count, 1)
-        options = chromium.launch_persistent_context.call_args.kwargs
-        self.assertEqual(options['channel'], 'chrome')
-        self.assertEqual(set(options['ignore_default_args']),
-                         {'--disable-sync', '--use-mock-keychain', '--password-store=basic'})
-        self.assertFalse(options['accept_downloads'])
+        native.return_value.start.assert_called_once_with(debugging=True)
+        chromium.connect_over_cdp.assert_called_once_with(
+            native.return_value.endpoint.return_value, timeout=20000)
         first.close()
+        native.return_value.close.assert_called()
         second = browser.new_context()
         self.assertIsNot(first, second)
-        self.assertEqual(chromium.launch_persistent_context.call_count, 2)
+        self.assertEqual(chromium.connect_over_cdp.call_count, 2)
 
-    @patch('scripts.fulfillment_browser.prepare_payment_profile')
-    def test_startup_cleanup_failure_blocks_cookie_injection_and_reuse(self, prepare):
+    @patch('scripts.fulfillment_browser.NativeChrome')
+    def test_startup_cleanup_failure_blocks_cookie_injection_and_reuse(self, native):
         chromium = MagicMock()
-        raw = chromium.launch_persistent_context.return_value
+        raw = chromium.connect_over_cdp.return_value.contexts[0]
         raw.new_cdp_session.return_value.send.side_effect = RuntimeError('synthetic failure')
         browser = PaymentBrowser(chromium, Path('/synthetic-profile'))
         with self.assertRaises(RuntimeError):
             browser.new_context()
         raw.add_cookies.assert_not_called()
-        raw.close.assert_called_once()
+        native.return_value.close.assert_called_once()
         with self.assertRaises(ValueError):
             browser.new_context()
 
@@ -144,7 +143,8 @@ class PaymentCommandTests(SimpleTestCase):
                 patch('scripts.fulfillment_browser.setup_payment_browser') as setup, \
                 patch('scripts.fulfillment_browser.Api') as api:
             main()
-        setup.assert_called_once_with(factory.return_value.__enter__.return_value, Path('/synthetic-profile'))
+        setup.assert_called_once_with(Path('/synthetic-profile'))
+        factory.assert_not_called()
         api.assert_not_called()
 
     def test_payment_run_waits_for_first_order_to_finish_before_claiming_again(self):
@@ -205,3 +205,44 @@ class PaymentCommandTests(SimpleTestCase):
         raw.new_cdp_session.return_value.send.assert_any_call(
             'Storage.clearDataForOrigin', {'origin': 'https://chatgpt.com', 'storageTypes': 'all'})
         raw.close.assert_called_once()
+
+
+class NativeChromeTests(SimpleTestCase):
+    @patch('scripts.fulfillment_browser.chrome_executable', return_value='/synthetic/chrome')
+    @patch('scripts.fulfillment_browser.subprocess.Popen')
+    def test_manual_configuration_has_no_debugging_or_automation_flags(self, popen, executable):
+        with tempfile.TemporaryDirectory() as directory:
+            browser = NativeChrome(Path(directory))
+            browser.start()
+            args = popen.call_args.args[0]
+            self.assertIn('chrome://settings/payments', args)
+            self.assertIn(f'--user-data-dir={directory}', args)
+            self.assertFalse(any('debugging' in arg or 'automation' in arg or 'disable-blink' in arg for arg in args))
+            self.assertFalse(popen.call_args.kwargs.get('shell', False))
+
+    @patch('scripts.fulfillment_browser.chrome_executable', return_value='/synthetic/chrome')
+    @patch('scripts.fulfillment_browser.subprocess.Popen')
+    def test_debugging_is_ephemeral_loopback_only_and_stale_endpoint_is_removed(self, popen, executable):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory)
+            endpoint_file = profile / 'DevToolsActivePort'
+            endpoint_file.write_text('1\n/devtools/browser/stale')
+            browser = NativeChrome(profile)
+            browser.start(debugging=True)
+            self.assertFalse(endpoint_file.exists())
+            args = popen.call_args.args[0]
+            self.assertIn('--remote-debugging-address=127.0.0.1', args)
+            self.assertIn('--remote-debugging-port=0', args)
+            browser.process.poll.return_value = None
+            endpoint_file.write_text('12345\n/devtools/browser/synthetic-id')
+            self.assertEqual(browser.endpoint(), 'ws://127.0.0.1:12345/devtools/browser/synthetic-id')
+            browser.close()
+            browser.process.terminate.assert_called_once()
+
+    @patch('scripts.fulfillment_browser.NativeChrome')
+    def test_manual_setup_stops_owned_process_without_importing_playwright(self, native):
+        with patch('builtins.print'):
+            setup_payment_browser(Path('/synthetic-profile'))
+        native.return_value.start.assert_called_once_with()
+        native.return_value.process.wait.assert_called_once()
+        native.return_value.close.assert_called_once()
