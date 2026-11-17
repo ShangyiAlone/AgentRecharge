@@ -12,6 +12,7 @@ tests
 .chatgpt-auth.json
 .chatgpt-profile
 .session-profiles
+.payment-browser
 session-*.json
 *.log
 ._*

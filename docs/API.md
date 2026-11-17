@@ -37,7 +37,7 @@ JSON 需包含 `user.email`、UUID `account.id`、有效格式 `accessToken`、�
 
 ## 本地浏览器助手
 
-每个接口都要求 session 登录 + 新鲜 MFA + CSRF，不使用长期 API key。
+每个接口都要求 session 登录 + 新鲜 MFA + CSRF，不使用长期 API key。本机助手支持默认临时模式与可选 `--browser-mode payment`；付款模式一次领取一单，使用现有接口，Google 账号和付款资料不经这些接口传输。
 
 - `POST /api/ops/browser/register`：建立绑定到当前 session 的 `agent_id`。
 - `POST /api/ops/browser/heartbeat`：携带 `agent_id` 保持在线。

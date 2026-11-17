@@ -1,14 +1,180 @@
 #!/usr/bin/env python3
-"""Operator-only, in-memory browser companion. Never executes a payment."""
+"""Operator browser companion with temporary and local payment profiles."""
 import argparse
+import fcntl
 import getpass
 import http.cookiejar
 import json
+import os
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import urlsplit
+
+
+PAYMENT_PROFILE = Path(__file__).resolve().parents[1] / '.payment-browser'
+GOOGLE_DOMAINS = ('google.com', 'google.com.hk', 'google.cn')
+ORDER_ORIGINS = {'https://chatgpt.com', 'https://chat.openai.com',
+                 'https://auth.openai.com', 'https://auth0.openai.com',
+                 'https://checkout.stripe.com', 'https://billing.stripe.com',
+                 'https://js.stripe.com', 'https://hooks.stripe.com'}
+
+
+def google_host(host):
+    host = host.lower().lstrip('.')
+    return any(host == domain or host.endswith('.' + domain) for domain in GOOGLE_DOMAINS)
+
+
+def prepare_payment_profile(profile):
+    # Do not restore an old customer tab if Chrome was previously interrupted.
+    preferences = profile / 'Default' / 'Preferences'
+    preferences.parent.mkdir(mode=0o700, exist_ok=True)
+    data = json.loads(preferences.read_text()) if preferences.exists() else {}
+    data.setdefault('session', {}).update({'restore_on_startup': 5, 'startup_urls': []})
+    preferences.write_text(json.dumps(data))
+    preferences.chmod(0o600)
+
+
+@contextmanager
+def payment_profile_lock(profile=PAYMENT_PROFILE):
+    """Use only our dedicated local directory, with one helper at a time."""
+    profile = Path(profile)
+    if profile.is_symlink():
+        raise ValueError('付款浏览器目录不能是符号链接。')
+    profile.mkdir(mode=0o700, parents=True, exist_ok=True)
+    profile.chmod(0o700)
+    fd = os.open(profile / '.helper.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError('付款浏览器正在使用中，请先关闭另一个助手或配置窗口。') from None
+        yield profile
+    finally:
+        os.close(fd)
+
+
+class PaymentContext:
+    """Keep Google/payment preferences while cleaning order website sessions."""
+    def __init__(self, context):
+        self.context = context
+        self.closed = False
+        self.origins = set(ORDER_ORIGINS)
+        context.on('close', self._on_close)
+        context.on('request', self._record_origin)
+
+    def _on_close(self, *_):
+        self.closed = True
+
+    def _record_origin(self, request):
+        parsed = urlsplit(request.url)
+        if parsed.scheme in ('https', 'http') and parsed.hostname and not google_host(parsed.hostname):
+            self.origins.add(f'{parsed.scheme}://{parsed.netloc}')
+
+    @property
+    def pages(self):
+        return self.context.pages
+
+    def add_cookies(self, cookies):
+        self.context.add_cookies(cookies)
+
+    def new_page(self):
+        return self.context.new_page()
+
+    def clear_order_data(self):
+        # Keep a blank page alive while closing all old order/payment tabs.
+        blank = self.context.new_page()
+        for page in self.context.pages:
+            if page != blank:
+                page.close()
+        cookies = self.context.cookies()
+        origins = set(self.origins)
+        for cookie in cookies:
+            host = cookie['domain'].lstrip('.')
+            if not google_host(host):
+                origins.update((f'https://{host}', f'http://{host}'))
+        session = self.context.new_cdp_session(blank)
+        try:
+            session.send('Network.clearBrowserCache')
+            for origin in sorted(origins):
+                session.send('Storage.clearDataForOrigin', {'origin': origin, 'storageTypes': 'all'})
+            # Explicit deletion also covers cookie paths and partitions.
+            for cookie in cookies:
+                if not google_host(cookie['domain']):
+                    self.context.clear_cookies(name=cookie['name'], domain=cookie['domain'], path=cookie['path'])
+        finally:
+            session.detach()
+        self.origins = set(ORDER_ORIGINS)
+
+    def close(self):
+        if self.closed:
+            return  # The next launch cleans again if the user closed Chrome first.
+        try:
+            self.clear_order_data()
+        finally:
+            try:
+                self.context.close()
+            finally:
+                self.closed = True
+
+
+class PaymentBrowser:
+    """One persistent local Chrome context per order; never share concurrent orders."""
+    def __init__(self, chromium, profile):
+        self.chromium, self.profile = chromium, profile
+        self.active = None
+        self.failed = False
+
+    def new_context(self, **_):
+        if self.failed:
+            raise ValueError('付款浏览器清理失败，请退出助手后重试。')
+        if self.active and not self.active.closed:
+            raise ValueError('付款浏览器一次只能处理一个订单。')
+        prepare_payment_profile(self.profile)
+        context = self.chromium.launch_persistent_context(
+            str(self.profile), channel='chrome', headless=False, accept_downloads=False,
+            # Allow manual Chrome account sign-in/sync; retain automation indicators.
+            ignore_default_args=['--disable-sync', '--use-mock-keychain', '--password-store=basic'],
+        )
+        self.active = PaymentContext(context)
+        try:
+            self.active.clear_order_data()
+        except Exception:
+            self.failed = True
+            context.close()
+            raise
+        return self.active
+
+    def close(self):
+        if self.active:
+            self.active.close()
+
+
+def setup_payment_browser(playwright, profile):
+    browser = PaymentBrowser(playwright.chromium, profile)
+    context = browser.new_context()
+    try:
+        page = context.pages[0]
+        page.goto('chrome://settings/payments')
+        print('已打开付款专用 Chrome。点击右上角头像手动登录 Google，再设置「付款方式」自动填充。')
+        print('无需在代码或配置文件填写账号、密码或银行卡。配置完成后关闭整个窗口即可。')
+        print('如启用 Google 同步，请仅启用需要的付款资料，不同步订单浏览历史和标签页。')
+        print('浏览器资料仅保存在本机 .payment-browser/；Google 登录和自动填卡是否可用以实际页面为准。')
+        while not context.closed:
+            try:
+                page.wait_for_timeout(1000)
+            except Exception:
+                if context.closed:
+                    break
+                if context.pages:
+                    page = context.pages[0]
+                else:
+                    break
+    finally:
+        browser.close()
 
 
 class ApiError(Exception):
@@ -89,7 +255,7 @@ def open_order(browser, job):
         raise
 
 
-def run(api):
+def run(api, browser_mode='temporary'):
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -102,10 +268,17 @@ def run(api):
     del password, totp
     agent = api.request('ops/browser/register', {})['agent_id']
     print('助手已连接。现在可在后台订单中点击「在专用浏览器打开 GPT」。')
-    print('不自动支付、不保存用户会话到磁盘；验证失败会关闭窗口。Ctrl+C 结束并关闭全部临时窗口。')
-    with sync_playwright() as p:
+    if browser_mode == 'payment':
+        print('付款模式：复用本机 Google/付款设置，一次仅处理一单。请登记本单结果后再打开下一单。')
+        print('订单结束或退出时清理网站会话；浏览器资料保存在本机 .payment-browser/，不执行付款。')
+    else:
+        print('临时模式：不保存用户会话到磁盘；验证失败会关闭窗口。Ctrl+C 结束并关闭全部临时窗口。')
+    profile_manager = payment_profile_lock() if browser_mode == 'payment' else nullcontext()
+    with sync_playwright() as p, profile_manager as profile:
         # Use installed Chrome; do not hide automation or bypass platform checks.
-        browser = p.chromium.launch(channel='chrome', headless=False)
+        browser = (PaymentBrowser(p.chromium, profile) if browser_mode == 'payment'
+                   else p.chromium.launch(channel='chrome', headless=False))
+        capacity = 1 if browser_mode == 'payment' else 3
         contexts = []
         try:
             while True:
@@ -123,7 +296,7 @@ def run(api):
                     except Exception:
                         context.close()
                 contexts = kept
-                if len(contexts) < 3:
+                if len(contexts) < capacity:
                     job = api.request('ops/browser/claim', {'agent_id': agent})['job']
                 else:
                     api.request('ops/browser/heartbeat', {'agent_id': agent})
@@ -145,7 +318,13 @@ def run(api):
                         print('订单打开失败：会话可能失效、账户不符或需要额外验证。未执行支付，请在后台检查。')
                     finally:
                         job.clear()
-                time.sleep(3)
+                if contexts and contexts[0][1].pages:
+                    try:
+                        contexts[0][1].pages[0].wait_for_timeout(3000)
+                    except Exception:
+                        pass  # Let the next iteration handle a manually closed window.
+                else:
+                    time.sleep(3)
         finally:
             for _, context, _ in contexts:
                 context.close()
@@ -153,13 +332,27 @@ def run(api):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='管理员本机临时浏览器助手；不执行付款')
-    parser.add_argument('--server', required=True, help='你自己的服务地址，如 https://recharge.example.com')
+    parser = argparse.ArgumentParser(description='管理员本机浏览器助手；临时或付款专用模式，不执行付款')
+    parser.add_argument('--server', help='你自己的服务地址，如 https://ai.ringguard.app')
+    parser.add_argument('--browser-mode', choices=('temporary', 'payment'), default='temporary',
+                        help='temporary：每单临时窗口（默认）；payment：保留本机 Google/付款设置，一次一单')
+    parser.add_argument('--setup-payment-browser', action='store_true', help='首次手动配置付款浏览器，无需管理员登录')
     args = parser.parse_args()
+    if not args.setup_payment_browser and not args.server:
+        parser.error('运行助手需要 --server；首次配置可单独使用 --setup-payment-browser。')
     try:
-        run(Api(args.server))
+        if args.setup_payment_browser:
+            from playwright.sync_api import sync_playwright
+            with payment_profile_lock() as profile, sync_playwright() as p:
+                setup_payment_browser(p, profile)
+        else:
+            run(Api(args.server), args.browser_mode)
     except KeyboardInterrupt:
-        print('\n助手已退出，临时窗口已关闭。')
+        print('\n助手已退出，浏览器窗口已关闭。')
+    except ValueError as exc:
+        print(str(exc))
+    except ImportError:
+        print('请先安装 requirements-browser.txt（仅管理员电脑需要）。')
     except ApiError as exc:
         print(f'连接已停止（HTTP {exc.status}）：{exc.message}。请重新运行并验证身份。')
     except Exception:
