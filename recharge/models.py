@@ -1,0 +1,122 @@
+import uuid
+from django.conf import settings
+from django.db import models
+from django.db.models import Q
+
+
+class Product(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=80)
+    platform = models.CharField(max_length=40)
+    description = models.CharField(max_length=240)
+    target_label = models.CharField(max_length=40, default='平台公开账号 ID')
+    target_help = models.CharField(max_length=200, default='仅填写可用于官方赠送或代充的公开账号标识。不要填写密码、Cookie 或 Token。')
+    sale_cents = models.PositiveIntegerField(null=True, blank=True)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(
+            condition=Q(sale_cents__isnull=False, sale_cents__gt=0) | Q(sale_cents__isnull=True, active=False),
+            name='valid_product_price_for_availability')]
+
+
+class Purchase(models.Model):
+    class State(models.TextChoices):
+        UNPAID = 'unpaid', '待确认收款'
+        ISSUED = 'issued', '已发卡'
+        CLOSED = 'closed', '已关闭'
+        REFUNDED = 'refunded', '已线下退款'
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    buyer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    product = models.ForeignKey(Product, on_delete=models.PROTECT)
+    product_name = models.CharField(max_length=80)
+    platform = models.CharField(max_length=40)
+    sale_cents = models.PositiveIntegerField()
+    status = models.CharField(max_length=12, choices=State.choices, default=State.UNPAID)
+    request_key = models.UUIDField(unique=True)
+    payment_reference = models.CharField(max_length=120, blank=True, unique=True, null=True)
+    refund_reference = models.CharField(max_length=120, blank=True, unique=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['buyer', '-created_at']), models.Index(fields=['status', '-created_at'])]
+        constraints = [
+            models.CheckConstraint(condition=Q(sale_cents__gt=0), name='positive_purchase_price'),
+            models.CheckConstraint(condition=Q(status__in=['unpaid', 'issued', 'closed', 'refunded']), name='valid_purchase_state'),
+            models.CheckConstraint(condition=~Q(status__in=['issued', 'refunded']) | Q(payment_reference__isnull=False), name='paid_purchase_has_receipt'),
+            models.CheckConstraint(condition=~Q(status='refunded') | Q(refund_reference__isnull=False), name='refunded_purchase_has_receipt'),
+        ]
+
+
+class Voucher(models.Model):
+    class State(models.TextChoices):
+        ACTIVE = 'active', '可使用'
+        REDEEMED = 'redeemed', '已使用'
+        REVOKED = 'revoked', '已作废'
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    purchase = models.OneToOneField(Purchase, on_delete=models.PROTECT)
+    digest = models.CharField(max_length=64, unique=True)
+    hint = models.CharField(max_length=8)
+    status = models.CharField(max_length=12, choices=State.choices, default=State.ACTIVE)
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=Q(status__in=['active', 'redeemed', 'revoked']), name='valid_voucher_state')]
+
+
+class Order(models.Model):
+    class State(models.TextChoices):
+        QUEUED = 'queued', '待处理'
+        PROCESSING = 'processing', '充值中'
+        SUCCEEDED = 'succeeded', '已完成'
+        REFUND_PENDING = 'refund_pending', '待退款'
+        REFUNDED = 'refunded', '已线下退款'
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    voucher = models.OneToOneField(Voucher, on_delete=models.PROTECT)
+    buyer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    account_encrypted = models.TextField()
+    account_digest = models.CharField(max_length=64)
+    request_key = models.UUIDField(unique=True)
+    status = models.CharField(max_length=20, choices=State.choices, default=State.QUEUED)
+    cost_cents = models.PositiveIntegerField(null=True)
+    fulfillment_reference = models.CharField(max_length=120, blank=True, unique=True, null=True)
+    refund_reference = models.CharField(max_length=120, blank=True, unique=True, null=True)
+    note = models.CharField(max_length=240, blank=True)
+    version = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['buyer', '-created_at']), models.Index(fields=['status', '-created_at'])]
+        constraints = [
+            models.CheckConstraint(condition=Q(status__in=['queued', 'processing', 'succeeded', 'refund_pending', 'refunded']), name='valid_order_state'),
+            models.CheckConstraint(condition=~Q(status='succeeded') | Q(cost_cents__isnull=False, cost_cents__gt=0, fulfillment_reference__isnull=False), name='successful_order_has_cost_and_receipt'),
+            models.CheckConstraint(condition=~Q(status='refunded') | Q(refund_reference__isnull=False), name='refunded_order_has_receipt'),
+        ]
+
+
+class OperatorSecurity(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, primary_key=True, on_delete=models.CASCADE)
+    totp_encrypted = models.TextField()
+    last_counter = models.BigIntegerField(default=-1)
+
+
+class AuditEvent(models.Model):
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
+    action = models.CharField(max_length=40)
+    object_id = models.CharField(max_length=64)
+    metadata = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class RateBucket(models.Model):
+    key = models.CharField(primary_key=True, max_length=64)
+    count = models.PositiveIntegerField(default=0)
+    expires_at = models.DateTimeField(db_index=True)
+
+
+class DailyExposure(models.Model):
+    day = models.DateField(unique=True)
+    redeemed_cents = models.PositiveBigIntegerField(default=0)

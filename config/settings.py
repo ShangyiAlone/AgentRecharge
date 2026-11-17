@@ -1,0 +1,118 @@
+import json
+import ipaddress
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import dj_database_url
+from cryptography.fernet import Fernet
+from django.core.exceptions import ImproperlyConfigured
+from django.utils.crypto import get_random_string
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+PRODUCTION = os.environ.get('APP_ENV') == 'production'
+DEBUG = False  # Errors never expose settings or customer data, including locally.
+
+local = {}
+if not PRODUCTION:
+    path = BASE_DIR / '.local-secrets.json'
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(fd, 'w') as stream:
+            json.dump({'SECRET_KEY': get_random_string(64),
+                       'DATA_KEY': Fernet.generate_key().decode(),
+                       'VOUCHER_PEPPER': get_random_string(64)}, stream)
+    local = json.loads(path.read_text())
+
+def secret(name):
+    value = os.environ.get(name) or local.get(name)
+    if not value:
+        raise ImproperlyConfigured(f'{name} is required')
+    return value
+
+SECRET_KEY = secret('SECRET_KEY')
+DATA_KEY = secret('DATA_KEY')
+VOUCHER_PEPPER = secret('VOUCHER_PEPPER')
+Fernet(DATA_KEY.encode())  # Fail at startup on invalid keys.
+if len(SECRET_KEY) < 50 or len(VOUCHER_PEPPER) < 50:
+    raise ImproperlyConfigured('SECRET_KEY and VOUCHER_PEPPER must have >= 50 characters')
+APP_ORIGIN = os.environ.get('APP_ORIGIN', 'http://localhost:8000').rstrip('/')
+origin = urlsplit(APP_ORIGIN)
+if origin.scheme not in ('http', 'https') or not origin.netloc or origin.path or origin.query or origin.fragment or origin.username or origin.password:
+    raise ImproperlyConfigured('APP_ORIGIN must be an absolute origin without path or credentials')
+if PRODUCTION and origin.scheme != 'https':
+    raise ImproperlyConfigured('Production requires an HTTPS APP_ORIGIN')
+ALLOWED_HOSTS = [origin.hostname] if PRODUCTION else ['localhost', '127.0.0.1', '[::1]', 'testserver']
+CSRF_TRUSTED_ORIGINS = [APP_ORIGIN]
+INSTALLED_APPS = ['django.contrib.auth', 'django.contrib.contenttypes',
+                  'django.contrib.sessions', 'django.contrib.staticfiles', 'recharge']
+MIDDLEWARE = ['django.middleware.security.SecurityMiddleware',
+              'whitenoise.middleware.WhiteNoiseMiddleware',
+              'django.contrib.sessions.middleware.SessionMiddleware',
+              'django.middleware.common.CommonMiddleware',
+              'django.middleware.csrf.CsrfViewMiddleware',
+              'django.contrib.auth.middleware.AuthenticationMiddleware',
+              'django.middleware.clickjacking.XFrameOptionsMiddleware',
+              'recharge.middleware.SecurityHeadersMiddleware']
+ROOT_URLCONF = 'config.urls'
+WSGI_APPLICATION = 'config.wsgi.application'
+TEMPLATES = [{'BACKEND': 'django.template.backends.django.DjangoTemplates',
+              'DIRS': [BASE_DIR / 'templates'], 'APP_DIRS': True,
+              'OPTIONS': {'context_processors': ['django.template.context_processors.request']}}]
+database_url = os.environ.get('DATABASE_URL')
+if PRODUCTION and (not database_url or not database_url.startswith(('postgres://', 'postgresql://'))):
+    raise ImproperlyConfigured('Production requires PostgreSQL DATABASE_URL')
+DATABASES = {'default': dj_database_url.parse(database_url, conn_max_age=60) if database_url else
+             {'ENGINE': 'django.db.backends.sqlite3', 'NAME': BASE_DIR / 'db.sqlite3',
+              'OPTIONS': {'timeout': 20, 'transaction_mode': 'IMMEDIATE'}}}
+PASSWORD_HASHERS = ['django.contrib.auth.hashers.Argon2PasswordHasher',
+                    'django.contrib.auth.hashers.PBKDF2PasswordHasher']
+AUTH_PASSWORD_VALIDATORS = [
+    {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator', 'OPTIONS': {'min_length': 12}},
+    {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
+]
+LANGUAGE_CODE = 'zh-hans'
+TIME_ZONE = 'Asia/Shanghai'
+USE_I18N = True
+USE_TZ = True
+STATIC_URL = '/static/'
+STATICFILES_DIRS = [BASE_DIR / 'static']
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+STORAGES = {'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+            'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage' if PRODUCTION
+                           else 'django.contrib.staticfiles.storage.StaticFilesStorage'}}
+WHITENOISE_USE_FINDERS = not PRODUCTION
+WHITENOISE_AUTOREFRESH = not PRODUCTION
+WHITENOISE_MAX_AGE = 60 if PRODUCTION else 0
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = 'Strict'
+SESSION_COOKIE_SECURE = PRODUCTION
+SESSION_COOKIE_AGE = 8 * 3600
+SESSION_EXPIRE_AT_BROWSER_CLOSE = True
+CSRF_COOKIE_HTTPONLY = True
+CSRF_COOKIE_SAMESITE = 'Strict'
+CSRF_COOKIE_SECURE = PRODUCTION
+CSRF_FAILURE_VIEW = 'recharge.views.csrf_failure'
+SECURE_SSL_REDIRECT = PRODUCTION
+SECURE_HSTS_SECONDS = 31536000 if PRODUCTION else 0
+SECURE_HSTS_INCLUDE_SUBDOMAINS = PRODUCTION
+SECURE_HSTS_PRELOAD = PRODUCTION
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = 'same-origin'
+X_FRAME_OPTIONS = 'DENY'
+if os.environ.get('TRUST_PROXY') == '1':
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+TRUSTED_PROXY_NETWORKS = [ipaddress.ip_network(value.strip()) for value in
+                          os.environ.get('TRUSTED_PROXY_CIDRS', '').split(',') if value.strip()]
+DATA_UPLOAD_MAX_MEMORY_SIZE = 16384
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 20
+DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+SUPPORT_CONTACT = os.environ.get('SUPPORT_CONTACT', '请通过原购卡渠道联系商家')
+MAX_ORDER_CENTS = int(os.environ.get('MAX_ORDER_CENTS', '500000'))
+DAILY_REDEEM_LIMIT_CENTS = int(os.environ.get('DAILY_REDEEM_LIMIT_CENTS', '1000000'))
+DEFAULT_EXCEPTION_REPORTER_FILTER = 'django.views.debug.SafeExceptionReporterFilter'

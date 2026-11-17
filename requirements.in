@@ -1,0 +1,7 @@
+Django>=5.2.8,<5.3
+argon2-cffi>=25.1,<26
+cryptography>=50,<51
+gunicorn>=27.0.1,<28
+psycopg[binary]>=3.2,<4
+whitenoise>=6.9,<7
+dj-database-url>=3,<4

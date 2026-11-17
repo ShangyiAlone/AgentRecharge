@@ -1,0 +1,80 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: recharge
+      POSTGRES_USER: recharge_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      APP_DB_PASSWORD: ${DATABASE_APP_PASSWORD:?Set DATABASE_APP_PASSWORD in .env}
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./deploy/init.sql:/docker-entrypoint-initdb.d/01-runtime-role.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U recharge_owner -d recharge']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    networks: [private]
+  app:
+    build: .
+    environment: &app_environment
+      APP_ENV: production
+      APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in .env}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      DATA_KEY: ${DATA_KEY:?Set DATA_KEY in .env}
+      VOUCHER_PEPPER: ${VOUCHER_PEPPER:?Set VOUCHER_PEPPER in .env}
+      SUPPORT_CONTACT: ${SUPPORT_CONTACT:-请通过原购卡渠道联系商家}
+      MAX_ORDER_CENTS: ${MAX_ORDER_CENTS:-500000}
+      DAILY_REDEEM_LIMIT_CENTS: ${DAILY_REDEEM_LIMIT_CENTS:-1000000}
+      DATABASE_URL: postgresql://recharge_app:${DATABASE_APP_PASSWORD}@db:5432/recharge
+      TRUST_PROXY: '1'
+      TRUSTED_PROXY_CIDRS: 172.30.20.0/24
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    networks: [private]
+  migrate:
+    build: .
+    environment:
+      <<: *app_environment
+      DATABASE_URL: postgresql://recharge_owner:${POSTGRES_PASSWORD}@db:5432/recharge
+    command: [python, manage.py, prepare_database]
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: 'no'
+    networks: [private]
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?Set SITE_DOMAIN in .env}
+    ports: ['80:80', '443:443', '443:443/udp']
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [app]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks: [private, edge]
+volumes:
+  database:
+  caddy_data:
+  caddy_config:
+networks:
+  private:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.20.0/24
+  edge: {}

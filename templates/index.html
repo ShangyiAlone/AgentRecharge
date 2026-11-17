@@ -1,0 +1,33 @@
+{% load static %}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#126b57">
+  <meta name="description" content="专注 GPT 与 Claude 充值，让更多人用上更好的 AI。">
+  <title>GPT / Claude 充值 · AgentRecharge</title>
+  <link rel="icon" href="{% static 'favicon.svg' %}" type="image/svg+xml">
+  <link rel="stylesheet" href="{% static 'app.css' %}">
+  <script src="{% static 'app.js' %}" defer></script>
+</head>
+<body>
+  <div class="workspace">
+    <header class="topbar">
+      <a href="#home" class="brand" aria-label="AgentRecharge 首页"><span class="brand-mark">↗</span>AgentRecharge</a>
+      <nav class="main-nav" aria-label="主导航">
+        <a href="#home" data-nav="home">充值</a>
+        <a href="#redeem" data-nav="redeem">兑换卡密</a>
+        <a href="#orders" data-nav="orders">我的订单</a>
+        <a href="#ops" data-nav="ops" id="ops-nav" hidden>后台</a>
+      </nav>
+      <div id="user-area"><button type="button" class="button small secondary" data-action="login">登录 / 注册</button></div>
+    </header>
+    <main id="app" tabindex="-1"><div class="loading"><span class="loading-dot"></span>正在加载…</div></main>
+    <footer><span>让更多人，用上更好的 AI。</span><span>独立服务 · 人工处理 <a href="#help">联系与帮助 ↗</a></span></footer>
+  </div>
+  <div class="toast-area" id="toasts" aria-live="polite" aria-atomic="true"></div>
+  <dialog id="modal" aria-labelledby="modal-title"><div id="modal-content"></div></dialog>
+  <noscript><div class="noscript">请开启 JavaScript 以登录、兑换卡密和查询订单。</div></noscript>
+</body>
+</html>

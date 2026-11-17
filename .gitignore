@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+.local-secrets.json
+*.sqlite3*
+staticfiles/
+.DS_Store
+coverage.xml
+.coverage
+backups/
