@@ -34,7 +34,10 @@ class Api:
         self.csrf = ''
 
     def request(self, path, data=None):
-        headers = {'Origin': self.server, 'Accept': 'application/json'}
+        headers = {'Origin': self.server, 'Accept': 'application/json',
+                   # Cloudflare 对 Python 默认签名（Python-urllib）返回 1010 封禁；
+                   # 助手是一方管理工具，使用专属 UA 标识以通过浏览器签名检查。
+                   'User-Agent': 'AgentRecharge-FulfillmentBrowser/1.0'}
         if data is not None:
             headers.update({'Content-Type': 'application/json', 'X-CSRFToken': self.csrf})
         request = urllib.request.Request(self.server+'/api/'+path,
