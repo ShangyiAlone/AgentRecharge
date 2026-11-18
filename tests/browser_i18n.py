@@ -90,6 +90,22 @@ with sync_playwright() as p:
         assert page.locator('html').get_attribute('lang') == language
         assert page.locator('html').get_attribute('dir') == ('rtl' if language == 'fa' else 'ltr')
         no_chinese(page, '#app', language)
+        page.locator('[data-action=contact-support]').click()
+        expect(page.locator('#language-select')).to_be_disabled()
+        no_chinese(page, '#modal', language)
+        links = page.locator('.contact-card a')
+        assert links.count() == 5
+        expected_links = ['mqqapi://card/show_pslcard?src_type=internal&version=1&uin=829073118&card_type=group&source=qrcode', 'https://wpa.qq.com/msgrd?v=3&uin=0000000000&site=qq&menu=yes', 'https://t.me/XyTechFinds', 'https://t.me/rRingAI', 'https://wa.me/85254903555']
+        assert links.evaluate_all('(nodes)=>nodes.map(el=>el.getAttribute("href"))') == expected_links
+        for contact_id, value in [('qq-group','829073118'),('qq-person','0000000000'),('telegram','@XyTechFinds'),('channel','@rRingAI'),('whatsapp','+852 5490 3555')]:
+            page.locator(f'[data-contact={contact_id}]').click()
+            expect(page.locator('#modal-content .toast').last).to_be_visible()
+            assert page.evaluate('navigator.clipboard.readText()') == value
+        for width in (1280, 390):
+            page.set_viewport_size({'width': width, 'height': 1000})
+            layout(page)
+            page.screenshot(path=f'/tmp/agentrecharge-contacts-{language}-{width}.png', full_page=True)
+        page.locator('#modal [data-action=close]').click()
         for width in (1280, 390):
             page.set_viewport_size({'width': width, 'height': 1000})
             layout(page)
