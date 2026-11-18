@@ -1,0 +1,188 @@
+"""Optional UI regression: .venv/bin/python tests/browser_i18n.py (synthetic data only)."""
+import json
+import re
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = Path(__file__).resolve().parents[1]
+BASE = 'http://localhost:8766'
+LANGUAGES = ('zh-CN', 'ru', 'be', 'fa')
+LOCALES = ('zh-CN', 'ru-RU', 'be-BY', 'fa-IR')
+COMMAND = '.venv/bin/python scripts/fulfillment_browser.py --server https://ai.ringguard.app --browser-mode payment'
+RAW_PLAN = 'Plan <script>synthetic</script>'
+RAW_NOTE = '核对账户 <script>synthetic</script>'
+SESSION = json.dumps({'user': {'email': 'friend@example.test'}, 'account': {'id': 'synthetic-account'}, 'accessToken': 'synthetic-token', 'expires': '2099-01-01T00:00:00Z'})
+
+
+def fixture_page(browser, language, locale, admin=False):
+    context = browser.new_context(locale=locale, permissions=['clipboard-read', 'clipboard-write'], viewport={'width': 1280, 'height': 1000})
+    page = context.new_page()
+    data = {'logged_in': False, 'receipt': False, 'bad_code': False, 'bad_login': False, 'errors': [], 'requests': []}
+    card = {'id': 'synthetic-card', 'plan': RAW_PLAN, 'face_cents': 9900, 'hint': 'ABC123', 'status': 'active', 'expires_at': '2099-01-01T00:00:00Z'}
+    order = {'id': '11111111-1111-4111-8111-111111111111', 'plan': RAW_PLAN, 'status': 'processing' if admin else 'queued', 'email': 'friend@example.test', 'face_cents': 9900, 'plan_type': 'free', 'assigned_to': 'operator', 'created_at': '2026-11-18T02:00:00+08:00', 'credential_expires_at': '2099-01-01T00:00:00Z', 'credential_available': True, 'login_mode': 'cookie', 'identity_verified': False, 'browser_status': '', 'version': 1, 'note': ''}
+    account = {'email': 'friend@example.test', 'account_id': 'synthetic-account', 'plan_type': 'free', 'login_mode': 'cookie'}
+
+    def route_request(route):
+        path = route.request.url.split(BASE)[-1].split('?')[0]
+        if path in ('/', '/admin'):
+            template = (ROOT / 'templates' / ('admin.html' if path == '/admin' else 'index.html')).read_text().replace('{% load static %}', '')
+            template = re.sub(r"\{% static '([^']+)' %\}", r'/static/\1', template)
+            return route.fulfill(body=template, content_type='text/html')
+        if path.startswith('/static/'):
+            return route.fulfill(path=str(ROOT / path.lstrip('/')),
+                                 content_type='text/javascript' if path.endswith('.js') else 'text/css' if path.endswith('.css') else 'image/svg+xml')
+        payload = json.loads(route.request.post_data or '{}')
+        data['requests'].append((path, payload))
+        if path == '/api/session': result = {'csrf': 'synthetic-csrf', 'support': '请通过原购卡渠道联系商家', 'operator': {'username': 'operator', 'mfa_fresh': True} if data['logged_in'] else None}
+        elif path == '/api/redemption/state': result = {'order': order} if data['receipt'] else {}
+        elif path == '/api/redemption/verify':
+            if data['bad_code']:
+                return route.fulfill(status=400, json={'error': '卡密无效、已使用或已过期。'})
+            result = {'card': card}
+        elif path == '/api/redemption/preview': result = {'account': account}
+        elif path == '/api/redemption/submit':
+            assert payload['session_json'] == SESSION and payload['consent'] is True
+            data['receipt'] = True
+            result = {'order': order}
+        elif path == '/api/admin/login':
+            if data['bad_login']:
+                return route.fulfill(status=401, json={'error': '管理员账号、密码或动态验证码错误。'})
+            assert payload['totp'] == '123456'
+            data['logged_in'] = True
+            result = {'operator': {'username': 'operator', 'mfa_fresh': True}}
+        elif path == '/api/ops/dashboard': result = {'orders': {'items': [order], 'pages': 1, 'page': 1}, 'cards': {'items': [card], 'pages': 1, 'page': 1}, 'agent_connected': True, 'stats': {'queued': 1, 'processing': 0, 'unused_cards': 1, 'profit_cents': 1234}}
+        elif path == '/api/ops/cards/generate':
+            assert payload['face_cents'] == 1234
+            result = {'card': card, 'code': 'AR-' + 'F' * 40}
+        elif path.endswith('/address'):
+            if data.get('bad_address'):
+                return route.fulfill(status=502, json={'error': '地址暂时获取失败，请稍后重试。'})
+            result = {'address': {'street': '123 Example St', 'city': 'Columbus', 'state': 'OH', 'state_full': 'Ohio', 'postal_code': '43215'}}
+        elif path.endswith('/transition'):
+            assert payload['cost_cents'] == 1234
+            order.update(status='succeeded', cost_cents=1234, payment_reference='synthetic-receipt')
+            result = {'order': order}
+        elif path == '/api/ops/orders/' + order['id']: result = {'order': order}
+        else: raise AssertionError(path)
+        return route.fulfill(json=result)
+
+    page.on('pageerror', lambda error: data['errors'].append(str(error)))
+    page.route('**/*', route_request)
+    page.goto(BASE + ('/admin' if admin else '/') + '?lang=' + language)
+    return context, page, data, order
+
+
+def no_chinese(page, selector, language):
+    if language == 'zh-CN': return
+    text = page.locator(selector).inner_text().replace(RAW_PLAN, '').replace(RAW_NOTE, '')
+    assert not re.search(r'[\u3400-\u9fff]', text), (language, text)
+
+
+def layout(page):
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'horizontal page overflow'
+
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(channel='chrome', headless=True)
+    for language, locale in zip(LANGUAGES, LOCALES):
+        context, page, data, order = fixture_page(browser, language, locale)
+        page.locator('#card-form').wait_for()
+        assert page.locator('html').get_attribute('lang') == language
+        assert page.locator('html').get_attribute('dir') == ('rtl' if language == 'fa' else 'ltr')
+        no_chinese(page, '#app', language)
+        for width in (1280, 390):
+            page.set_viewport_size({'width': width, 'height': 1000})
+            layout(page)
+            page.screenshot(path=f'/tmp/agentrecharge-i18n-{language}-{width}.png', full_page=True)
+        data['bad_code'] = True
+        page.locator('[name=code]').fill('AR-' + 'A' * 40)
+        page.locator('#card-form [type=submit]').click()
+        page.locator('[data-error] .notice').wait_for()
+        no_chinese(page, '[data-error]', language)
+        data['bad_code'] = False
+        page.locator('#card-form [type=submit]').click()
+        page.locator('#session-json').wait_for()
+        page.locator('#session-json').fill(SESSION)
+        page.locator('[data-action=parse]').click()
+        page.locator('[name=consent]').check()
+        no_chinese(page, '#app', language)
+        next_language = LANGUAGES[(LANGUAGES.index(language) + 1) % len(LANGUAGES)]
+        page.locator('#language-select').select_option(next_language)
+        assert page.locator('#session-json').input_value() == SESSION
+        assert page.locator('[name=consent]').is_checked()
+        expect(page.locator('#submit-session')).to_be_enabled()
+        assert page.evaluate('Object.keys(localStorage)') == ['agentrecharge-language']
+        page.locator('#language-select').select_option(language)
+        page.locator('#submit-session').click()
+        page.locator('[data-action=refresh-result]').wait_for()
+        for status in ('processing', 'succeeded', 'refund_pending', 'refunded'):
+            order['status'] = status
+            page.locator('[data-action=refresh-result]').click()
+            expected = page.evaluate('(status)=>I18N.t(({processing:"处理中",succeeded:"充值完成",refund_pending:"待退款",refunded:"已退款"})[status])', status)
+            expect(page.locator('.wizard-content h2')).to_have_text(expected)
+            no_chinese(page, '#app', language)
+        order['note'] = RAW_NOTE
+        page.locator('[data-action=refresh-result]').click()
+        expect(page.locator('.wizard-content .notice')).to_have_text(RAW_NOTE)
+        assert page.locator('#app script').count() == 0
+        page.goto(BASE + '/')
+        page.locator('[data-action=refresh-result]').wait_for()
+        assert page.locator('html').get_attribute('lang') == language
+        assert not data['errors'], data['errors']
+        context.close()
+
+        context, page, data, order = fixture_page(browser, language, locale, admin=True)
+        page.locator('#admin-login').wait_for()
+        no_chinese(page, '#app', language)
+        page.locator('[name=username]').fill('operator')
+        page.locator('[name=password]').fill('synthetic-password')
+        page.locator('[name=totp]').fill('۱۲۳۴۵۶' if language == 'fa' else '123456')
+        data['bad_login'] = True
+        page.locator('#admin-login [type=submit]').click()
+        page.locator('[data-error] .notice').wait_for()
+        no_chinese(page, '[data-error]', language)
+        data['bad_login'] = False
+        page.locator('#admin-login [type=submit]').click()
+        page.locator('[data-action=order]').wait_for()
+        no_chinese(page, '#app', language)
+        page.locator('[data-action=generate]').click()
+        expect(page.locator('#language-select')).to_be_disabled()
+        no_chinese(page, '#modal', language)
+        page.locator('[name=face]').fill('۱۲٫۳۴' if language == 'fa' else '12,34' if language in ('ru', 'be') else '12.34')
+        page.locator('#generate-form [type=submit]').click()
+        expect(page.locator('#code-output')).to_have_text('AR-' + 'F' * 40)
+        no_chinese(page, '#modal', language)
+        page.locator('#code-saved').check()
+        page.locator('[data-action=close]').last.click()
+        expect(page.locator('#language-select')).to_be_enabled()
+        data['bad_address'] = True
+        page.locator('[data-action=order]').click()
+        page.locator('[data-action=retry-address]').wait_for()
+        page.locator('#language-select').select_option(next_language)
+        expected_error = page.evaluate('I18N.t("地址暂时获取失败，请稍后重试。")')
+        expect(page.locator('[data-action=retry-address]').locator('..').locator('[role=alert]')).to_have_text(expected_error)
+        page.locator('#language-select').select_option(language)
+        data['bad_address'] = False
+        page.locator('[data-action=retry-address]').click()
+        page.locator('[data-action=copy-address]').wait_for()
+        no_chinese(page, '#app', language)
+        assert page.locator('pre').filter(has_text=COMMAND).inner_text() == COMMAND
+        for width in (1280, 390):
+            page.set_viewport_size({'width': width, 'height': 1000})
+            layout(page)
+            page.screenshot(path=f'/tmp/agentrecharge-admin-i18n-{language}-{width}.png', full_page=True)
+        page.locator('[data-action=assistant-help]').click()
+        no_chinese(page, '#modal', language)
+        page.locator('#modal [data-action=close]').click()
+        page.locator('[data-op=complete]').click()
+        no_chinese(page, '#modal', language)
+        page.locator('[name=cost]').fill('۱۲٫۳۴' if language == 'fa' else '12.34')
+        page.locator('[name=reference]').fill('synthetic-receipt')
+        page.locator('[name=confirmed]').check()
+        page.locator('#transition-form [type=submit]').click()
+        page.locator('#modal').wait_for(state='hidden')
+        no_chinese(page, '#app', language)
+        assert not data['errors'], data['errors']
+        context.close()
+        print('UI passed:', language, 'public/admin, errors, form preservation, numbers, modal protection, mobile/desktop')
+    browser.close()

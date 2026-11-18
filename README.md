@@ -97,6 +97,14 @@ Compose 为应用容器配置独立的出站网络，以访问地址来源；应
 
 **浏览器打开成功不等于支付成功。** 付款只由操作员进行，系统只登记操作员确认的结果。
 
+## 网页语言
+
+用户兑换页和管理员页支持简体中文、俄语（`ru`）、白俄罗斯语（`be`）、波斯语（`fa`）。页首可切换语言；优先级为 URL 的 `?lang=`、本机已选语言、浏览器支持的语言，最后回退中文。例如 `/?lang=ru`、`/admin?lang=fa`。
+
+语言偏好仅保存在 localStorage 的 `agentrecharge-language` 中，不在此保存 Session、卡密、账号或密码。切换语言不刷新页面，保留已填写的 Session 和账户确认；操作或卡密显示弹窗打开时暂停语言切换，防止丢失仅显示一次的卡密。订单方案、邮箱、备注和命令等动态业务数据保持原样。
+
+文案集中在 `static/i18n.js`；页面中的 `t()` 翻译纯文本，`html` 仅翻译模板的静态片段，不翻译插入的客户资料。现有 API 协议和原始错误消息不变，由前端按当前语言显示。终端浏览器助手的提示仍使用中文。波斯语使用 RTL 布局，代码、邮箱、JSON 和命令保持 LTR；数字输入兼容波斯语和阿拉伯语数字。金额始终为人民币 CNY，只改变显示格式，不换算成当地货币。
+
 ## 数据与安全
 
 - 保留既有商品、购买申请与历史订单，新流程使用独立 `RedeemCard` / `RedemptionOrder` 表，不删除旧资金记录。
@@ -146,6 +154,8 @@ docker compose exec -T app python manage.py cleanup_security
 .venv/bin/python manage.py makemigrations --check --dry-run
 .venv/bin/python manage.py check
 node --check static/app.js
+node --check static/i18n.js
+node tests/test_i18n.js
 ```
 
 新流程包含匿名授权隔离、卡密重放/并发、Session 解析/脱敏/过期/清理、MFA、CSRF、管理员接单隔离、助手配对与单次领取、身份不匹配时停止等测试。`.github/workflows/test.yml` 保留 PostgreSQL CI 配置；本机无 PostgreSQL/Docker，生产运行还需检查服务器迁移和服务健康结果。
@@ -153,3 +163,9 @@ node --check static/app.js
 本次验证：36 项新流程测试与 99 项历史回归测试通过（合计 135 项）；JavaScript 语法、迁移一致性、Django 检查通过。隔离数据库中通过浏览器完成管理员 MFA 登录与生成卡密、匿名验证/解析/提交、后台接单和登记虚构支付结果。桌面 1280px、手机 390px 布局已查看，未发现横向溢出或控制台错误。未使用真实会话登录 GPT，也未发生真实支付；助手的 Cookie 恢复及身份核对通过模拟浏览器对象测试。
 
 旧版本说明留在 [docs/legacy-workflow.md](docs/legacy-workflow.md)，仅用于历史参考，不代表当前公开流程。
+
+可选的隔离浏览器多语言回归（需本机 Chrome 和 `requirements-browser.txt`，仅用虚构订单和模拟接口，不接触真实账号）：
+
+```bash
+.venv/bin/python tests/browser_i18n.py
+```
