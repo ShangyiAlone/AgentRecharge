@@ -10,16 +10,18 @@ function load({url='https://example.test/',saved,languages=['zh-CN'],blocked=fal
  const sandbox={URL,Map,document:doc,location:{href:url},navigator:{languages},history:{replaceState(){}},localStorage:{getItem:k=>{if(blocked)throw Error();return storage.get(k);},setItem:(k,v)=>{if(blocked)throw Error();storage.set(k,v);}}};
  sandbox.window=sandbox;vm.runInNewContext(source,sandbox);return {api:sandbox.I18N,doc,storage};
 }
-assert.equal(load({languages:['en-US','ru-RU']}).api.language,'ru');
+assert.equal(load({languages:['en-US','ru-RU']}).api.language,'en');
+assert.equal(load({languages:['en-GB']}).api.language,'en');
+assert.equal(load({saved:'en',languages:['zh-CN']}).api.language,'en');
 assert.equal(load({saved:'fa',languages:['ru']}).api.language,'fa');
 assert.equal(load({url:'https://example.test/?lang=be',saved:'fa'}).api.language,'be');
-assert.equal(load({url:'https://example.test/?lang=invalid',languages:['en']}).api.language,'zh-CN');
+assert.equal(load({url:'https://example.test/?lang=invalid',languages:['ja']}).api.language,'zh-CN');
 assert.equal(load({blocked:true,languages:['fa-IR']}).api.language,'fa');
-for(const lang of ['zh-CN','ru','be','fa']){
+for(const lang of ['zh-CN','ru','be','fa','en']){
  const {api,doc,storage}=load({saved:lang});
  assert.equal(doc.documentElement.dir,lang==='fa'?'rtl':'ltr');
  for(const [key,values] of Object.entries(messages)){
-  assert.equal(values.length,3,key);assert.ok(values.every(v=>typeof v==='string'&&v.length),key);
+  assert.equal(values.length,4,key);assert.ok(values.every(v=>typeof v==='string'&&v.length),key);
   if(lang!=='zh-CN')assert.ok(!/[\u3400-\u9fff]/.test(api.t(key)),key);
  }
  // Interpolated customer content is never translated or reinterpreted.

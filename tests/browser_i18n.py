@@ -6,8 +6,8 @@ from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = 'http://localhost:8766'
-LANGUAGES = ('zh-CN', 'ru', 'be', 'fa')
-LOCALES = ('zh-CN', 'ru-RU', 'be-BY', 'fa-IR')
+LANGUAGES = ('zh-CN', 'ru', 'be', 'fa', 'en')
+LOCALES = ('zh-CN', 'ru-RU', 'be-BY', 'fa-IR', 'en-US')
 COMMAND = '.venv/bin/python scripts/fulfillment_browser.py --server https://ai.ringguard.app --browser-mode payment'
 RAW_PLAN = 'Plan <script>synthetic</script>'
 RAW_NOTE = '核对账户 <script>synthetic</script>'
