@@ -17,18 +17,20 @@
   <div class="store-results">
     {% for group in groups %}
     <section class="store-group" aria-labelledby="category-{{ group.platform|slugify }}">
-    <div class="store-section-heading"><h2 id="category-{{ group.platform|slugify }}">{{ group.platform }}</h2><span data-i18n="联系商家确认方案">联系商家确认方案</span></div>
+    <div class="store-section-heading"><h2 id="category-{{ group.platform|slugify }}">{{ group.platform }}</h2>{% if group.products %}<span data-i18n="联系商家确认方案">联系商家确认方案</span>{% endif %}</div>
     <div class="product-grid">
       {% for product in group.products %}
       <article class="product-card">
         <div class="product-art"><img src="{% static product.cover %}" alt="" loading="lazy"></div>
         <div class="product-card-body">
-          <h3><a href="{{ product.detail_url }}" {% if product.is_service %}data-i18n="{{ product.name }}"{% endif %}>{{ product.name }}</a></h3>
-          <p class="product-description" {% if product.is_service %}data-i18n="{{ product.description }}"{% endif %}>{{ product.description }}</p>
-          <div class="product-card-bottom">{% if product.price_text %}<div class="product-price"><span>¥</span>{{ product.price_text }}</div>{% else %}<span class="quote-label" data-i18n="联系询价">联系询价</span>{% endif %}<a class="button secondary" href="{{ product.detail_url }}" data-i18n="查看详情 →">查看详情 →</a></div>
+          <h3><a href="{{ product.detail_url }}">{{ product.name }}</a></h3>
+          <p class="product-description">{{ product.description }}</p>
+          <div class="product-card-bottom"><div class="product-price"><span>¥</span>{{ product.price_text }}</div><a class="button secondary" href="{{ product.detail_url }}" data-i18n="查看详情 →">查看详情 →</a></div>
           <button class="text-button" type="button" data-contact-open data-i18n="联系客服">联系客服</button>
         </div>
       </article>
+      {% empty %}
+      <p class="store-empty" data-i18n="暂无上架商品。">暂无上架商品。</p>
       {% endfor %}
     </div>
     </section>

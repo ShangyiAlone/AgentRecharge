@@ -68,8 +68,8 @@ class CatalogTests(TestCase):
 
     def test_empty_catalog_and_product_text_are_safe(self):
         Product.objects.filter(platform='GPT').update(active=False)
-        self.assertContains(self.client.get('/products'), 'GPT 代充服务')
-        self.assertContains(self.client.get('/products'), 'Gemini 代充服务')
+        self.assertContains(self.client.get('/products'), 'class="store-empty"', count=3)
+        self.assertNotContains(self.client.get('/products'), 'class="product-card"')
         self.product.name = '<script>alert(1)</script>'
         self.product.active = True
         self.product.save()
@@ -107,24 +107,23 @@ class CatalogTests(TestCase):
         for price in (0, -1, 10.5, True, None):
             self.assertEqual(self.save_product(admin, sale_cents=price).status_code, 400)
 
-    def test_gemini_service_and_contact_pages_exist_without_a_configured_price(self):
-        response = self.client.get('/products', {'type': 'Gemini'})
-        self.assertContains(response, 'Gemini 代充服务')
-        self.assertNotContains(response, self.product.name)
-        detail = self.client.get('/products/services/gemini')
-        self.assertContains(detail, 'Gemini / Google AI')
-        self.assertContains(detail, 'data-contact-open')
-        self.assertNotContains(detail, '/pay')
+    def test_empty_categories_show_no_products_and_legacy_links_redirect(self):
+        home = self.client.get('/')
+        self.assertContains(home, 'class="product-card"', count=1)
+        self.assertContains(home, 'class="store-empty"', count=2)
+        for platform, slug in (('Gemini', 'gemini'), ('Claude Code', 'claude-code')):
+            catalog = self.client.get('/products', {'type': platform})
+            self.assertContains(catalog, 'class="store-empty"', count=1)
+            self.assertNotContains(catalog, 'class="product-card"')
+            query = platform.replace(' ', '+')
+            self.assertRedirects(self.client.get(f'/products/services/{slug}'), f'/products?type={query}')
         self.assertEqual(self.client.get('/products/services/unknown').status_code, 404)
         self.assertEqual(self.client.get('/products', {'type': 'unknown'}).status_code, 404)
 
     def test_platform_covers_and_claude_code_catalog(self):
         home = self.client.get('/')
-        for asset in ('chatgpt.webp', 'gemini.png', 'claude.webp'):
-            self.assertContains(home, f'/static/products/{asset}')
-        detail = self.client.get('/products/services/claude-code')
-        self.assertContains(detail, '/static/products/claude.webp')
-        self.assertContains(detail, 'id="product-contacts"')
+        self.assertContains(home, '/static/products/chatgpt.webp')
+        self.assertNotContains(home, '/static/products/claude.webp')
         admin = self.operator_client()
         response = self.save_product(admin, id=None, platform='Claude Code', name='Claude Code 测试方案')
         self.assertEqual(response.status_code, 200)
@@ -142,6 +141,7 @@ class CatalogTests(TestCase):
         public = self.client.get('/products', {'type': 'Gemini'})
         self.assertContains(public, 'Gemini 测试方案')
         self.assertContains(public, '188.88')
+        self.assertContains(public, '/static/products/gemini.png')
         self.assertNotContains(self.client.get('/products', {'type': 'GPT'}), 'Gemini 测试方案')
         self.assertIn(product_id, [item['id'] for item in admin.get('/api/ops/products').json()['items']])
         detail = self.client.get(f'/products/{product_id}')
