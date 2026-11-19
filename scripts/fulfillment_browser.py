@@ -834,7 +834,8 @@ def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only
         print('付款模式：复用本机 Google/付款设置，一次仅处理一单。')
         print('订单结束或退出时清理网站会话；浏览器资料保存在本机 .payment-browser/，不执行付款。')
     else:
-        print(f'临时模式（{browser_name}）：每单使用独立会话。验证失败会关闭窗口。Ctrl+C 结束并关闭全部临时窗口。')
+        print(f'临时模式（{browser_name}）：每单使用独立会话，订单结束后清理。Ctrl+C 结束并关闭全部临时窗口。')
+        print('临时模式不保留 Google 登录或付款资料；如需常驻 Google 账号与自动填卡，先运行 --setup-payment-browser 配置一次，再用 --browser-mode payment 接单。')
     profile_manager = payment_profile_lock() if browser_mode == 'payment' else nullcontext()
     with sync_playwright() as p, profile_manager as profile:
         browser = PaymentBrowser(p.chromium, profile) if browser_mode == 'payment' else None
