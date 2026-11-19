@@ -56,9 +56,9 @@ def parse_session(raw):
     plan = account.get('planType', 'unknown')
     if not isinstance(plan, str) or not re.fullmatch(r'[A-Za-z0-9_\-]{1,40}', plan):
         plan = 'unknown'
-    # Deliberately discard warnings, feature flags, URLs, cookies on other hosts, etc.
-    bundle = {'email': email, 'account_id': account_id,
-              'expires': expiry.isoformat(), 'plan_type': plan}
+    # accessToken 必须保留：履约时以客户身份调用官方 checkout 接口创建 Stripe 支付单。
+    bundle = {'email': email, 'account_id': account_id, 'expires': expiry.isoformat(),
+              'plan_type': plan, 'accessToken': access}
     if cookie:
         bundle['sessionToken'] = cookie
     return bundle
@@ -213,8 +213,7 @@ def launch_order(actor, pk, data):
         raise Problem('此订单已由其他管理员接手。', 409)
     if not order.session_encrypted or order.credential_expires_at <= timezone.now():
         raise Problem('登录资料已清理或过期，请联系用户重新确认。', 409)
-    if order.login_mode != 'cookie':
-        raise Problem('这份 Session 只有 accessToken，不能直接恢复网页登录。需要用户在专用浏览器中完成登录。', 409)
+    # 两种登录资料都可履约：有 Cookie 先恢复网页登录核对身份；只有 accessToken 直接走官方 checkout 建单。
     if not active_agents(actor).exists():
         raise Problem('浏览器助手未连接。请先在管理员电脑运行 scripts/fulfillment_browser.py。', 409)
     if BrowserLaunch.objects.filter(order=order, status__in=['pending', 'claimed'], expires_at__gt=timezone.now()).exists():
@@ -253,15 +252,15 @@ def claim_launch(user, session_key, agent_id):
         job.save(update_fields=['status'])
         return None
     bundle = json.loads(decrypt(order.session_encrypted))
-    if not bundle.get('sessionToken'):
-        raise Problem('缺少可恢复网页登录的 sessionToken。', 409)
+    if not bundle.get('accessToken'):
+        raise Problem('这份 Session 缺少 accessToken，无法创建官方支付单。', 409)
     job.status, job.agent = 'claimed', agent
     job.expires_at = timezone.now() + timedelta(seconds=180)
     job.save(update_fields=['status', 'agent', 'expires_at'])
     audit(user, 'browser.session_handoff', order, launch=str(job.pk))
     return {'id': str(job.pk), 'order_id': str(order.pk), 'email': bundle['email'],
-            'account_id': bundle['account_id'], 'sessionToken': bundle['sessionToken'],
-            'expires': order.credential_expires_at.isoformat()}
+            'account_id': bundle['account_id'], 'sessionToken': bundle.get('sessionToken', ''),
+            'accessToken': bundle['accessToken'], 'expires': order.credential_expires_at.isoformat()}
 
 
 @transaction.atomic

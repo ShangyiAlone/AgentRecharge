@@ -1,6 +1,13 @@
 #!/usr/bin/env python3
-"""Operator browser companion with temporary and local payment profiles."""
+"""Operator browser companion with temporary and local payment profiles.
+
+For each order the companion verifies the customer's identity, then calls the
+official ChatGPT checkout API under the customer's identity to create a Stripe
+payment session, and opens the hosted payment page for a manual card payment.
+It never executes a payment itself.
+"""
 import argparse
+import base64
 import fcntl
 import getpass
 import http.cookiejar
@@ -20,10 +27,30 @@ from urllib.parse import urlsplit
 
 PAYMENT_PROFILE = Path(__file__).resolve().parents[1] / '.payment-browser'
 GOOGLE_DOMAINS = ('google.com', 'google.com.hk', 'google.cn')
+CHATGPT_SESSION_COOKIE = '__Secure-next-auth.session-token'
+# NextAuth.js v4 reserves 163 bytes for the cookie name and attributes.
+SESSION_COOKIE_CHUNK_SIZE = 4096 - 163
+BILLING_URL = 'https://chatgpt.com/settings/billing?source=chatgpt_web_merged#pricing'
+CHATGPT_LOGIN_PROMPT = re.compile(
+    r'^(?:Your session has expired|Please log in again to continue using the app|'
+    r'(?:(?:您|你)的)?(?:登录)?会话已过期)[.!。]?$', re.IGNORECASE,
+)
 ORDER_ORIGINS = {'https://chatgpt.com', 'https://chat.openai.com',
                  'https://auth.openai.com', 'https://auth0.openai.com',
                  'https://checkout.stripe.com', 'https://billing.stripe.com',
+                 'https://pay.openai.com', 'https://api.stripe.com',
                  'https://js.stripe.com', 'https://hooks.stripe.com'}
+# 官方升级接口：以客户身份（Bearer accessToken）创建 Stripe 支付单。
+# 请求体保持官方网页原生的最小字段集；entry_point / promo_campaign / locale /
+# success_url 等额外字段会污染默认行为导致支付链接异常，不要添加。
+CHECKOUT_ENDPOINT = 'https://chatgpt.com/backend-api/payments/checkout'
+CHECKOUT_CANCEL_URL = 'https://chatgpt.com/#pricing'
+# Stripe payment_pages init：拿带权威 #fid 片段的 hosted 长链（响应缺片段时的可靠路径）。
+STRIPE_INIT_BASE = 'https://api.stripe.com/v1/payment_pages/'
+STRIPE_API_VERSION = '2025-03-31.basil; checkout_server_update_beta=v1; checkout_manual_approval_preview=v1'
+# OpenAI 网页内置的公开 Stripe publishable key，仅在 checkout 响应未携带时兜底。
+STRIPE_PUBLISHABLE_KEY_FALLBACK = ('pk_live_51HOrSwC6h1nxGoI3lTAgRjYVrz4dU3fVOabyCcKR3pbEJguCVAlq'
+                                   'CxdxCUvoRh1XWwRacViovU3kLKvpkjh7IqkW00iXQsjo3n')
 
 
 def google_host(host):
@@ -285,40 +312,329 @@ class Api:
 
 
 def verified_identity(actual, expected):
-    return (isinstance(actual, dict) and actual.get('email', '').casefold() == expected['email'].casefold()
+    return (isinstance(actual, dict) and (actual.get('email') or '').casefold() == expected['email'].casefold()
             and actual.get('account_id') == expected['account_id'])
 
 
-def open_order(browser, job):
+class OrderOpenError(ValueError):
+    """Safe diagnostic with no customer or browser data."""
+
+
+class CheckoutError(ValueError):
+    """Official checkout creation failed; message is safe to display."""
+
+
+def browser_error_detail(error):
+    # Browser exceptions may contain URLs or credentials. Emit only known categories.
+    message = str(error).lower()
+    for markers, detail in (
+        (('target page, context or browser has been closed', 'target closed',
+          'session closed', 'browser has been closed'), '浏览器窗口或控制连接已关闭'),
+        (('invalid cookie fields', 'sanitizing cookie', 'unable to set cookie'),
+         '浏览器拒绝写入 Cookie'),
+        (('timeout', 'timed out'), '浏览器操作超时'),
+    ):
+        if any(marker in message for marker in markers):
+            return detail
+    return type(error).__name__
+
+
+def chatgpt_session_cookies(token, expires):
+    # The server validates session tokens as ASCII, so character and byte counts match.
+    cookie = {'name': CHATGPT_SESSION_COOKIE, 'value': token,
+              'domain': '.chatgpt.com', 'path': '/', 'secure': True, 'httpOnly': True,
+              'sameSite': 'Lax', 'expires': expires}
+    if len(token) <= SESSION_COOKIE_CHUNK_SIZE:
+        return [cookie]
+    return [
+        {**cookie, 'name': f'{CHATGPT_SESSION_COOKIE}.{index}',
+         'value': token[start:start + SESSION_COOKIE_CHUNK_SIZE]}
+        for index, start in enumerate(range(0, len(token), SESSION_COOKIE_CHUNK_SIZE))
+    ]
+
+
+def verify_chatgpt_session(page, job):
+    actual = page.evaluate("""async () => {
+      const r = await fetch('https://chatgpt.com/api/auth/session', {
+        credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(10000),
+      });
+      if (!r.ok) return {http_status:r.status};
+      const d = await r.json();
+      return {email:d.user?.email,account_id:d.account?.id};
+    }""")
+    status = actual.get('http_status') if isinstance(actual, dict) else None
+    if type(status) is int and 400 <= status <= 599:
+        raise OrderOpenError(f'ChatGPT 会话接口返回 HTTP {status}，未能核对账户。')
+    if not isinstance(actual, dict) or not actual.get('email') or not actual.get('account_id'):
+        raise OrderOpenError('ChatGPT 未返回完整的登录账户信息，请让账号本人检查登录状态。')
+    if not verified_identity(actual, job):
+        raise OrderOpenError('ChatGPT 返回的账户与订单不符。')
+
+
+def access_token_claims(token):
+    """Decode the unsigned payload of a ChatGPT accessToken JWT (structure check only)."""
+    parts = token.split('.') if isinstance(token, str) else []
+    if len(parts) != 3:
+        return {}
+    try:
+        padded = parts[1] + '=' * (-len(parts[1]) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(padded.encode()))
+    except (ValueError, TypeError):
+        return {}
+    return claims if isinstance(claims, dict) else {}
+
+
+def verify_access_token(page, job):
+    """Token-only orders: confirm via official APIs that the accessToken matches the order identity."""
+    token = job.get('accessToken') or ''
+    claims = access_token_claims(token)
+    if not claims:
+        raise OrderOpenError('订单的 accessToken 无法解析（可能是旧订单），无法创建官方支付单。')
+    exp = claims.get('exp')
+    if isinstance(exp, (int, float)) and exp <= time.time():
+        raise OrderOpenError('accessToken 已过期，请让账号本人重新提交 Session。')
+    auth = claims.get('https://api.openai.com/auth')
+    profile = claims.get('https://api.openai.com/profile')
+    if isinstance(auth, dict) and auth.get('chatgpt_account_id') and auth['chatgpt_account_id'] != job['account_id']:
+        raise OrderOpenError('accessToken 的账户 ID 与订单不符。')
+    if (isinstance(profile, dict) and isinstance(profile.get('email'), str) and profile['email']
+            and profile['email'].casefold() != job['email'].casefold()):
+        raise OrderOpenError('accessToken 的邮箱与订单不符。')
+    live = page.evaluate("""async (args) => {
+      const r = await fetch('https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27', {
+        credentials: 'include', cache: 'no-store',
+        headers: {'Authorization': 'Bearer ' + args.accessToken},
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!r.ok) return {http_status:r.status};
+      const d = await r.json();
+      return {accounts:Object.keys((d && d.accounts) || {})};
+    }""", {'accessToken': token})
+    status = live.get('http_status') if isinstance(live, dict) else None
+    if type(status) is int and 400 <= status <= 599:
+        raise OrderOpenError(f'ChatGPT 账户接口返回 HTTP {status}，accessToken 可能已失效。')
+    accounts = live.get('accounts') if isinstance(live, dict) else None
+    if not isinstance(accounts, list) or job['account_id'] not in accounts:
+        raise OrderOpenError('官方账户列表中没有该订单的账户，请让账号本人重新提交 Session。')
+
+
+def checkout_settings():
+    plan = (os.environ.get('CHATGPT_CHECKOUT_PLAN') or 'chatgptplusplan').strip() or 'chatgptplusplan'
+    country = (os.environ.get('CHATGPT_BILLING_COUNTRY') or 'US').strip().upper() or 'US'
+    currency = (os.environ.get('CHATGPT_BILLING_CURRENCY') or 'USD').strip().upper() or 'USD'
+    return {'plan_name': plan, 'checkout_ui_mode': 'hosted',
+            'billing_details': {'country': country, 'currency': currency},
+            'cancel_url': CHECKOUT_CANCEL_URL}
+
+
+def chatgpt_checkout(page, job):
+    """Create the Stripe checkout session under the customer's identity (in-page fetch)."""
+    result = page.evaluate("""async (args) => {
+      const r = await fetch('https://chatgpt.com/backend-api/payments/checkout', {
+        method: 'POST', credentials: 'include', cache: 'no-store',
+        headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + args.accessToken},
+        body: JSON.stringify(args.body), signal: AbortSignal.timeout(20000),
+      });
+      const text = await r.text();
+      let data = null; try { data = JSON.parse(text); } catch (e) {}
+      return {http_status:r.status, data:data, text:text.slice(0, 300)};
+    }""", {'accessToken': job.get('accessToken') or '', 'body': checkout_settings()})
+    status = result.get('http_status') if isinstance(result, dict) else None
+    if type(status) is not int or status != 200:
+        data = result.get('data') if isinstance(result, dict) else None
+        detail = ''
+        if isinstance(data, dict):
+            for key in ('detail', 'message', 'error'):
+                value = data.get(key)
+                if isinstance(value, str) and value:
+                    detail = value[:200]
+                    break
+        raise CheckoutError(f'官方 checkout 接口返回 HTTP {status}' + (f'：{detail}' if detail else ''))
+    data = result.get('data')
+    if not isinstance(data, dict):
+        raise CheckoutError('官方 checkout 接口返回了无法解析的内容。')
+    return data
+
+
+def checkout_session_id(data):
+    sid = data.get('checkout_session_id')
+    if isinstance(sid, str) and sid.strip():
+        return sid.strip()
+    for key in ('url', 'checkout_url', 'openai_checkout_url'):
+        value = data.get(key)
+        if isinstance(value, str):
+            match = re.search(r'cs_(?:live|test)_[A-Za-z0-9]+', value)
+            if match:
+                return match.group(0)
+    return ''
+
+
+def client_secret_fragment(data, sid):
+    secret = data.get('client_secret')
+    marker = sid + '_secret_'
+    if isinstance(secret, str) and sid and marker in secret:
+        fragment = secret.split(marker, 1)[1]
+        if fragment:
+            return '#' + fragment
+    return ''
+
+
+def stripe_init_hosted_url(context, sid, publishable_key):
+    """Ask Stripe for the authoritative hosted URL. Sent without an Origin header,
+    mirroring the official checkout page; any failure simply yields ''."""
+    form = {
+        'browser_locale': 'en-US',
+        'browser_timezone': 'Asia/Shanghai',
+        'elements_session_client[client_betas][0]': 'custom_checkout_server_updates_1',
+        'elements_session_client[client_betas][1]': 'custom_checkout_manual_approval_1',
+        'elements_session_client[elements_init_source]': 'custom_checkout',
+        'elements_session_client[referrer_host]': 'chatgpt.com',
+        'elements_session_client[stripe_js_id]': os.urandom(16).hex(),
+        'elements_session_client[locale]': 'en',
+        'elements_session_client[is_aggregation_expected]': 'false',
+        'elements_options_client[saved_payment_method][enable_save]': 'auto',
+        'elements_options_client[saved_payment_method][enable_redisplay]': 'auto',
+        'key': publishable_key,
+        '_stripe_version': STRIPE_API_VERSION,
+    }
+    try:
+        response = context.request.post(STRIPE_INIT_BASE + sid + '/init', form=form, timeout=20000,
+                                        headers={'Authorization': 'Bearer ' + publishable_key,
+                                                 'Content-Type': 'application/x-www-form-urlencoded'})
+        data = response.json()
+    except Exception:
+        return ''
+    if not isinstance(data, dict):
+        return ''
+    hosted = data.get('stripe_hosted_url') or data.get('hosted_url') or data.get('url') or ''
+    return hosted if isinstance(hosted, str) else ''
+
+
+def checkout_payment_url(context, data, has_web_cookie):
+    """Pick the best payment page URL: complete hosted link > Stripe init >
+    client_secret fragment > response URL > in-account wrapper (needs cookie)."""
+    sid = checkout_session_id(data)
+    url = data.get('url')
+    url = url if isinstance(url, str) else ''
+    if url and '#fid=' in url:
+        return url
+    if sid:
+        key = data.get('publishable_key')
+        key = key.strip() if isinstance(key, str) and key.strip() else STRIPE_PUBLISHABLE_KEY_FALLBACK
+        hosted = stripe_init_hosted_url(context, sid, key)
+        if hosted:
+            return hosted.replace('checkout.stripe.com', 'pay.openai.com')
+        fragment = client_secret_fragment(data, sid)
+        if fragment:
+            return 'https://pay.openai.com/c/pay/' + sid + fragment
+    if url:
+        return url
+    if has_web_cookie and sid:
+        entity = data.get('processor_entity')
+        entity = entity.strip() if isinstance(entity, str) and entity.strip() else 'openai_llc'
+        return f'https://chatgpt.com/checkout/{entity}/{sid}'
+    return ''
+
+
+def check_chatgpt_page_login(page, page_name):
+    url = urlsplit(page.url)
+    if url.scheme != 'https' or url.hostname != 'chatgpt.com':
+        raise OrderOpenError(f'打开{page_name}时跳转离开了 ChatGPT。')
+    if url.path.rstrip('/') in ('/login', '/auth/login', '/auth/error'):
+        raise OrderOpenError(f'{page_name}要求重新登录（跳转到登录或认证错误页）。')
+    if page.get_by_text(CHATGPT_LOGIN_PROMPT).filter(visible=True).count():
+        raise OrderOpenError(f'{page_name}要求重新登录（网页显示会话过期提示）。')
+
+
+def open_order(browser, job, *, session_only=False, diagnose_session=False):
     expires = datetime.fromisoformat(job['expires']).timestamp()
     if expires <= time.time():
-        raise ValueError('expired credential')
-    context = browser.new_context(accept_downloads=False)
+        raise OrderOpenError('订单登录资料已过期，请让账号本人重新确认。')
+    if diagnose_session:
+        print('会话诊断 · 订单提交的会话仍在本站保留期限内。')
+    cookie_mode = bool(job.get('sessionToken'))
+    context = None
+    stage = '启动或清理专用浏览器'
     try:
-        context.add_cookies([{'name': '__Secure-next-auth.session-token', 'value': job['sessionToken'],
-            'domain': '.chatgpt.com', 'path': '/', 'secure': True, 'httpOnly': True,
-            'sameSite': 'Lax', 'expires': expires}])
+        context = browser.new_context(accept_downloads=False)
+        stage = '写入 ChatGPT 登录 Cookie'
+        if cookie_mode:
+            cookies = chatgpt_session_cookies(job['sessionToken'], expires)
+            context.add_cookies(cookies)
+            if diagnose_session:
+                print(f'会话诊断 · 浏览器接受了 {len(cookies)} 条 Cookie 的写入请求。')
+        elif diagnose_session:
+            print('会话诊断 · 订单未提供网页 Cookie，将仅用 accessToken 核对身份并创建官方支付单。')
+        stage = '创建订单标签页'
         page = context.new_page()
         # Start on a non-account page; do not display chats before checking identity.
+        stage = '连接 ChatGPT'
         page.goto('https://chatgpt.com/robots.txt', wait_until='domcontentloaded', timeout=45000)
-        actual = page.evaluate("""async () => {
-          const r = await fetch('https://chatgpt.com/api/auth/session', {credentials:'include',cache:'no-store'});
-          if (!r.ok) return null;
-          const d = await r.json();
-          return {email:d.user?.email,account_id:d.account?.id};
-        }""")
-        if not verified_identity(actual, job):
-            raise ValueError('identity could not be verified')
-        page.goto('https://chatgpt.com/settings/billing?source=chatgpt_web_merged#pricing', wait_until='domcontentloaded', timeout=45000)
-        if urlsplit(page.url).hostname != 'chatgpt.com':
-            raise ValueError('unexpected login redirect')
+        stage = '检查登录状态'
+        if cookie_mode:
+            verify_chatgpt_session(page, job)
+        else:
+            verify_access_token(page, job)
+        if diagnose_session:
+            print('会话诊断 · 订单账户身份核对通过。')
+        if session_only:
+            if not cookie_mode:
+                print('该订单未提供网页 Cookie：身份已通过官方接口核对，没有网页登录态可展示。')
+                return context, expires
+            page_name = 'ChatGPT 首页'
+            stage = f'打开 {page_name}'
+            response = page.goto('https://chatgpt.com/', wait_until='domcontentloaded', timeout=45000)
+            if response is not None and response.status >= 400:
+                raise OrderOpenError(f'{page_name}返回 HTTP {response.status}。')
+            if diagnose_session and response is not None:
+                print(f'会话诊断 · {page_name}导航返回 HTTP {response.status}。')
+            stage = f'核对 {page_name}登录状态'
+            # Observe the page briefly so client-side login prompts can render after navigation.
+            page.wait_for_timeout(3000)
+            check_chatgpt_page_login(page, page_name)
+            verify_chatgpt_session(page, job)
+            check_chatgpt_page_login(page, page_name)
+            if diagnose_session:
+                print('会话诊断 · 页面加载后账户仍匹配，本次会话验证通过。')
+            return context, expires
+        stage = '创建官方支付单'
+        fallback_billing = False
+        try:
+            data = chatgpt_checkout(page, job)
+            pay_url = checkout_payment_url(context, data, cookie_mode)
+            if not pay_url:
+                raise CheckoutError('官方响应里没有可用的支付链接')
+        except CheckoutError as error:
+            if not cookie_mode:
+                raise OrderOpenError(f'{error}。该订单没有网页 Cookie，无法回退到人工账单页。') from None
+            print(f'官方支付单创建未成功（{error}）。已回退为打开账单页，请人工核对账户后手动升级付款。')
+            pay_url, fallback_billing = BILLING_URL, True
+        stage = '打开支付页'
+        response = page.goto(pay_url, wait_until='domcontentloaded', timeout=45000)
+        if response is not None and response.status >= 400:
+            raise OrderOpenError(f"{'账单页' if fallback_billing else '支付页'}返回 HTTP {response.status}。")
+        if fallback_billing:
+            stage = '核对账单页登录状态'
+            # Observe the page briefly so client-side login prompts can render after navigation.
+            page.wait_for_timeout(3000)
+            check_chatgpt_page_login(page, 'ChatGPT 账单页')
+            verify_chatgpt_session(page, job)
+            check_chatgpt_page_login(page, 'ChatGPT 账单页')
+            if diagnose_session:
+                print('会话诊断 · 页面加载后账户仍匹配，本次会话验证通过。')
         return context, expires
-    except Exception:
-        context.close()
-        raise
+    except (Exception, KeyboardInterrupt) as error:
+        if context is not None:
+            try:
+                context.close()
+            except Exception:
+                print('订单窗口清理失败，请退出助手并关闭专用 Chrome 后再试。')
+        if isinstance(error, (OrderOpenError, CheckoutError, KeyboardInterrupt)):
+            raise
+        raise OrderOpenError(f'{stage}失败（{browser_error_detail(error)}）。') from None
 
 
-def run(api, browser_mode='temporary'):
+def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only=False, diagnose_session=False):
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -330,21 +646,26 @@ def run(api, browser_mode='temporary'):
     api.request('admin/login', {'username': username, 'password': password, 'totp': totp})
     del password, totp
     agent = api.request('ops/browser/register', {})['agent_id']
-    print('助手已连接。现在可在后台订单中点击「在专用浏览器打开 GPT」。')
+    browser_name = 'Microsoft Edge' if browser_channel == 'msedge' else 'Google Chrome'
+    print('助手已连接。现在可在后台订单中点击「创建支付单并打开支付页」。')
+    print('助手会核对账户身份、以客户身份调用官方 checkout 接口创建 Stripe 支付单并打开支付页；不自动支付。')
+    if session_only:
+        print('仅加载会话：核对订单账户后打开 ChatGPT 首页。')
     if browser_mode == 'payment':
-        print('付款模式：复用本机 Google/付款设置，一次仅处理一单。请登记本单结果后再打开下一单。')
+        print('付款模式：复用本机 Google/付款设置，一次仅处理一单。')
         print('订单结束或退出时清理网站会话；浏览器资料保存在本机 .payment-browser/，不执行付款。')
     else:
-        print('临时模式：不保存用户会话到磁盘；验证失败会关闭窗口。Ctrl+C 结束并关闭全部临时窗口。')
+        print(f'临时模式（{browser_name}）：每单使用独立会话。验证失败会关闭窗口。Ctrl+C 结束并关闭全部临时窗口。')
     profile_manager = payment_profile_lock() if browser_mode == 'payment' else nullcontext()
     with sync_playwright() as p, profile_manager as profile:
-        # Use installed Chrome; do not hide automation or bypass platform checks.
-        browser = (PaymentBrowser(p.chromium, profile) if browser_mode == 'payment'
-                   else p.chromium.launch(channel='chrome', headless=False))
+        browser = PaymentBrowser(p.chromium, profile) if browser_mode == 'payment' else None
         capacity = 1 if browser_mode == 'payment' else 3
         contexts = []
         try:
             while True:
+                if browser_mode == 'temporary' and browser is not None and not browser.is_connected():
+                    browser = None
+                    contexts.clear()
                 kept = []
                 for order_id, context, expires in contexts:
                     try:
@@ -367,18 +688,37 @@ def run(api, browser_mode='temporary'):
                 if job:
                     context = None
                     try:
-                        context, expires = open_order(browser, job)
+                        if browser_mode == 'temporary' and (browser is None or not browser.is_connected()):
+                            try:
+                                browser = p.chromium.launch(channel=browser_channel, headless=False)
+                            except Exception as error:
+                                raise OrderOpenError(
+                                    f'启动独立 {browser_name} 失败（{browser_error_detail(error)}）。'
+                                    f'请确认本机已安装 {browser_name}。'
+                                ) from None
+                        context, expires = open_order(browser, job, session_only=session_only,
+                                                      diagnose_session=diagnose_session)
                         api.request('ops/browser/report', {'agent_id': agent, 'launch_id': job['id'], 'status': 'opened'})
                         contexts.append((job['order_id'], context, expires))
-                        print('订单 '+job['order_id'][:8]+'：账户已核对，账单页已打开。请手动核实支付，付款后回后台登记。')
-                    except Exception:
+                        result = ('已加载 ChatGPT 首页。' if session_only else
+                                  '已打开支付页。请在页面核对邮箱、方案与金额后手动付款并登记。')
+                        print(f"订单 {job['order_id'][:8]}：账户已核对，{result}")
+                    except Exception as error:
                         if context:
-                            context.close()
+                            try:
+                                context.close()
+                            except Exception:
+                                print('订单窗口清理失败，请退出助手并关闭专用 Chrome 后再试。')
                         try:
                             api.request('ops/browser/report', {'agent_id': agent, 'launch_id': job['id'], 'status': 'failed'})
                         except Exception:
                             pass
-                        print('订单打开失败：会话可能失效、账户不符或需要额外验证。未执行支付，请在后台检查。')
+                        reason = (str(error) if isinstance(error, OrderOpenError)
+                                  else f'向后台登记浏览器结果失败（HTTP {error.status}）。' if isinstance(error, ApiError)
+                                  else '向后台登记浏览器结果失败。')
+                        print(f'订单打开失败：{reason} 助手未执行支付。')
+                        if isinstance(error, ApiError) and error.status in (401, 403):
+                            raise
                     finally:
                         job.clear()
                 if contexts and contexts[0][1].pages:
@@ -391,7 +731,8 @@ def run(api, browser_mode='temporary'):
         finally:
             for _, context, _ in contexts:
                 context.close()
-            browser.close()
+            if browser is not None:
+                browser.close()
 
 
 def main():
@@ -399,16 +740,26 @@ def main():
     parser.add_argument('--server', help='你自己的服务地址，如 https://ai.ringguard.app')
     parser.add_argument('--browser-mode', choices=('temporary', 'payment'), default='temporary',
                         help='temporary：每单临时窗口（默认）；payment：保留本机 Google/付款设置，一次一单')
+    parser.add_argument('--browser-channel', choices=('chrome', 'msedge'), default='chrome',
+                        help='临时订单窗口使用 chrome（默认）或 msedge（Microsoft Edge）')
+    parser.add_argument('--session-only', action='store_true', help='核对订单账户后打开 ChatGPT 首页')
+    parser.add_argument('--diagnose-session', action='store_true', help='打开 ChatGPT 首页并显示各阶段的会话校验结果')
     parser.add_argument('--setup-payment-browser', action='store_true', help='首次手动配置付款浏览器，无需管理员登录')
     args = parser.parse_args()
     if not args.setup_payment_browser and not args.server:
         parser.error('运行助手需要 --server；首次配置可单独使用 --setup-payment-browser。')
+    if args.browser_channel == 'msedge' and (args.browser_mode == 'payment' or args.setup_payment_browser):
+        parser.error('--browser-channel msedge 适用于临时模式。')
+    session_only = args.session_only or args.diagnose_session
+    if session_only and args.setup_payment_browser:
+        parser.error('--session-only 和 --diagnose-session 需要使用 --server 运行接单助手。')
     try:
         if args.setup_payment_browser:
             with payment_profile_lock() as profile:
                 setup_payment_browser(profile)
         else:
-            run(Api(args.server), args.browser_mode)
+            run(Api(args.server), args.browser_mode, args.browser_channel, session_only=session_only,
+                diagnose_session=args.diagnose_session)
     except KeyboardInterrupt:
         print('\n助手已退出，浏览器窗口已关闭。')
     except ValueError as exc:
@@ -418,7 +769,7 @@ def main():
     except ApiError as exc:
         print(f'连接已停止（HTTP {exc.status}）：{exc.message}。请重新运行并验证身份。')
     except Exception:
-        print('助手无法连接或启动浏览器。请检查服务器地址、网络及本机 Chrome；没有执行支付。')
+        print('助手无法连接或启动浏览器。请检查服务器地址、网络和本机浏览器；没有执行支付。')
 
 
 if __name__ == '__main__':

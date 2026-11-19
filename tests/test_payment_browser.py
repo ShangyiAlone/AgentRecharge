@@ -5,12 +5,12 @@ import types
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from django.test import SimpleTestCase
 
 from scripts.fulfillment_browser import (
-    PaymentBrowser, PaymentContext, google_host, open_order,
+    OrderOpenError, PaymentBrowser, PaymentContext, google_host, open_order,
     main, payment_profile_lock, prepare_payment_profile, run, NativeChrome, setup_payment_browser,
 )
 
@@ -147,6 +147,18 @@ class PaymentCommandTests(SimpleTestCase):
         factory.assert_not_called()
         api.assert_not_called()
 
+    def test_session_options_load_homepage(self):
+        for option in ('--session-only', '--diagnose-session'):
+            with self.subTest(option=option), \
+                    patch('sys.argv', ['fulfillment_browser.py', '--server', 'https://example.test',
+                                       '--browser-mode', 'payment', option]), \
+                    patch('scripts.fulfillment_browser.Api') as api, \
+                    patch('scripts.fulfillment_browser.run') as start:
+                main()
+
+                start.assert_called_once_with(api.return_value, 'payment', 'chrome', session_only=True,
+                                              diagnose_session=option == '--diagnose-session')
+
     def test_payment_run_waits_for_first_order_to_finish_before_claiming_again(self):
         factory, modules = self.playwright_module()
         job = {'id': 'synthetic-launch', 'order_id': 'synthetic-order',
@@ -159,6 +171,8 @@ class PaymentCommandTests(SimpleTestCase):
         context.pages = [page]
         page.evaluate.return_value = {'email': job['email'], 'account_id': job['account_id']}
         page.url = 'https://chatgpt.com/settings/billing'
+        page.goto.return_value.status = 200
+        page.get_by_text.return_value.filter.return_value.count.return_value = 0
         events = []
 
         def request(path, data=None):
@@ -192,6 +206,49 @@ class PaymentCommandTests(SimpleTestCase):
         self.assertLess(claims[0], heartbeat)
         self.assertLess(heartbeat, claims[1])
 
+    def test_edge_relaunches_for_next_order_after_browser_disconnects(self):
+        factory, modules = self.playwright_module()
+        launch = factory.return_value.__enter__.return_value.chromium.launch
+        first_browser, next_browser = MagicMock(), MagicMock()
+        launch.side_effect = [first_browser, next_browser]
+        jobs = iter([{'id': 'first-launch', 'order_id': 'first-order'},
+                     {'id': 'next-launch', 'order_id': 'next-order'}])
+        api = MagicMock()
+        reports = []
+
+        def request(path, data=None):
+            if path == 'ops/browser/register':
+                return {'agent_id': 'synthetic-agent'}
+            if path == 'ops/browser/claim':
+                job = next(jobs, None)
+                if job is None:
+                    raise KeyboardInterrupt()
+                return {'job': job}
+            if path == 'ops/browser/report':
+                reports.append((data['launch_id'], data['status']))
+            if path == 'ops/orders/next-order':
+                return {'order': {'credential_available': True, 'status': 'processing'}}
+            return {}
+
+        api.request.side_effect = request
+        first_browser.is_connected.return_value = False
+        next_browser.is_connected.return_value = True
+        expiry = (datetime.now(timezone.utc) + timedelta(hours=1)).timestamp()
+        with patch.dict(sys.modules, modules), \
+                patch('builtins.input', return_value='synthetic-operator'), \
+                patch('scripts.fulfillment_browser.getpass.getpass', return_value='synthetic-credential'), \
+                patch('scripts.fulfillment_browser.open_order', side_effect=[
+                    (first_browser.new_context.return_value, expiry),
+                    (next_browser.new_context.return_value, expiry),
+                ]) as opened, patch('scripts.fulfillment_browser.time.sleep'), patch('builtins.print'):
+            with self.assertRaises(KeyboardInterrupt):
+                run(api, browser_channel='msedge')
+
+        self.assertEqual(launch.call_args_list, [call(channel='msedge', headless=False)] * 2)
+        self.assertEqual([args.args[0] for args in opened.call_args_list], [first_browser, next_browser])
+        self.assertEqual(reports, [('first-launch', 'opened'), ('next-launch', 'opened')])
+        next_browser.close.assert_called_once()
+
     def test_identity_mismatch_cleans_persistent_context(self):
         raw = MagicMock()
         raw.new_page.return_value.evaluate.return_value = {'email': 'wrong@example.test', 'account_id': 'other'}
@@ -205,6 +262,87 @@ class PaymentCommandTests(SimpleTestCase):
         raw.new_cdp_session.return_value.send.assert_any_call(
             'Storage.clearDataForOrigin', {'origin': 'https://chatgpt.com', 'storageTypes': 'all'})
         raw.close.assert_called_once()
+
+    def test_order_cookie_writes_nextauth_chunks_only_above_the_chunk_limit(self):
+        cookie_name = '__Secure-next-auth.session-token'
+        expiry = datetime.now(timezone.utc) + timedelta(hours=1)
+        token = ('a' * 3933 + 'b' * 3933 + 'c' * 3933 + 'd' * 3933 + 'e' * 268)
+        for length, sizes in ((3933, [3933]), (3934, [3933, 1]),
+                              (16000, [3933, 3933, 3933, 3933, 268])):
+            with self.subTest(length=length):
+                raw = MagicMock()
+                browser = MagicMock()
+                browser.new_context.return_value = PaymentContext(raw)
+                page = raw.new_page.return_value
+                page.url = 'https://chatgpt.com/settings/billing'
+                page.goto.return_value.status = 200
+                page.get_by_text.return_value.filter.return_value.count.return_value = 0
+                identity = {'email': 'order@example.test', 'account_id': 'synthetic-account'}
+                page.evaluate.return_value = identity
+                job = {**identity, 'sessionToken': token[:length], 'expires': expiry.isoformat()}
+
+                open_order(browser, job)
+
+                raw.add_cookies.assert_called_once()
+                cookies = raw.add_cookies.call_args.args[0]
+                names = [cookie_name] if len(sizes) == 1 else [
+                    f'{cookie_name}.{index}' for index in range(len(sizes))]
+                self.assertEqual([cookie['name'] for cookie in cookies], names)
+                self.assertEqual([len(cookie['value']) for cookie in cookies], sizes)
+                self.assertEqual(''.join(cookie['value'] for cookie in cookies), job['sessionToken'])
+                for cookie in cookies:
+                    options = {k: v for k, v in cookie.items() if k not in ('name', 'value')}
+                    self.assertEqual(options, {'domain': '.chatgpt.com', 'path': '/', 'secure': True,
+                                               'httpOnly': True, 'sameSite': 'Lax', 'expires': expiry.timestamp()})
+
+    def test_checkout_failure_falls_back_to_billing_and_still_rechecks_login(self):
+        identity = {'email': 'order@example.test', 'account_id': 'synthetic-account'}
+        job = {**identity, 'sessionToken': 'synthetic-session',
+               'expires': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
+        checkout_failure = {'http_status': 400, 'data': None, 'text': ''}
+        for status, prompt_count, session_after_navigation, message in (
+                (200, 1, identity, '账单页要求重新登录'),
+                (200, 0, {'http_status': 401}, '会话接口返回 HTTP 401'),
+                (403, 0, identity, '账单页返回 HTTP 403')):
+            with self.subTest(status=status, prompt_count=prompt_count, message=message):
+                browser = MagicMock()
+                context = browser.new_context.return_value
+                page = context.new_page.return_value
+                page.url = 'https://chatgpt.com/settings/billing'
+                page.goto.return_value.status = status
+                page.get_by_text.return_value.filter.return_value.count.return_value = prompt_count
+                page.evaluate.side_effect = [identity, checkout_failure, session_after_navigation]
+
+                with self.assertRaisesRegex(OrderOpenError, message):
+                    open_order(browser, job)
+
+                context.close.assert_called_once()
+
+    def test_session_only_opens_home_after_verifying_identity(self):
+        identity = {'email': 'order@example.test', 'account_id': 'synthetic-account'}
+        job = {**identity, 'sessionToken': 'synthetic-session',
+               'expires': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
+        browser = MagicMock()
+        context = browser.new_context.return_value
+        page = context.new_page.return_value
+        page.url = 'https://chatgpt.com/'
+        page.goto.return_value.status = 200
+        page.get_by_text.return_value.filter.return_value.count.return_value = 0
+        page.evaluate.return_value = identity
+
+        with patch('builtins.print') as diagnostics:
+            result, _ = open_order(browser, job, session_only=True, diagnose_session=True)
+
+        self.assertIs(result, context)
+        self.assertEqual([navigation.args[0] for navigation in page.goto.call_args_list],
+                         ['https://chatgpt.com/robots.txt', 'https://chatgpt.com/'])
+        browser_calls = [entry[0] for entry in page.mock_calls if entry[0] in ('goto', 'evaluate')]
+        self.assertEqual(browser_calls, ['goto', 'evaluate', 'goto', 'evaluate'])
+        logs = '\n'.join(entry.args[0] for entry in diagnostics.call_args_list)
+        self.assertIn('订单账户身份核对通过', logs)
+        self.assertIn('页面加载后账户仍匹配', logs)
+        for value in (*identity.values(), job['sessionToken']):
+            self.assertNotIn(value, logs)
 
 
 class NativeChromeTests(SimpleTestCase):

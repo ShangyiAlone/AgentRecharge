@@ -15,9 +15,9 @@ from django.utils import timezone
 
 from recharge import redemption as svc
 from recharge.address_source import API_URL, fetch_ohio_address
-from recharge.models import AuditEvent, BrowserAgent, BrowserLaunch, RedeemCard, RedemptionOrder
+from recharge.models import AuditEvent, BrowserAgent, RedeemCard, RedemptionOrder
 from recharge.security import Problem, decrypt, digest, encrypt, totp_code
-from scripts.fulfillment_browser import Api, open_order, verified_identity
+from scripts.fulfillment_browser import Api, open_order, verified_identity, verify_access_token
 
 PASSWORD = 'River!Lantern88-Copper'
 TOTP_SECRET = base64.b32encode(b'01234567890123456789').decode()
@@ -196,16 +196,18 @@ class GuestTests(TestCase):
             with self.assertRaises(Problem):svc.parse_session(raw)
         with self.assertRaises(Problem):svc.parse_session('a'*131073)
 
-    def test_submit_encrypts_cookie_discards_unused_fields_and_access_token(self):
+    def test_submit_encrypts_credentials_and_discards_unused_fields(self):
         order,p=self.create_order()
         card=order.card;card.refresh_from_db();self.assertEqual(card.status,'redeemed')
         self.assertEqual(order.login_mode,'cookie')
         bundle=json.loads(decrypt(order.session_encrypted))
         self.assertIn('sessionToken',bundle)
-        self.assertNotIn('accessToken',bundle)
+        self.assertIn('accessToken',bundle)
         self.assertNotIn('features',bundle)
         self.assertNotIn('url',bundle)
+        self.assertNotIn('WARNING_BANNER',bundle)
         self.assertNotIn('example-session-cookie',order.session_encrypted)
+        self.assertNotIn('example-access-token',order.session_encrypted)
         self.assertNotIn('example-session-cookie',str(list(AuditEvent.objects.values())))
         self.assertLessEqual(order.credential_expires_at,timezone.now()+timedelta(hours=6))
         self.assertNotIn('session_encrypted',self.client.get('/api/redemption/state').content.decode())
@@ -260,11 +262,13 @@ class GuestTests(TestCase):
         call_command('cleanup_security',verbosity=0)
         order.refresh_from_db();self.assertEqual(order.session_encrypted,'')
 
-    def test_access_token_only_is_not_treated_as_a_browser_cookie(self):
-        order,_=self.create_order(False);c=self.ops_client();self.pair(c)
+    def test_access_token_only_order_can_launch_and_claim(self):
+        order,_=self.create_order(False);c=self.ops_client();agent=self.pair(c)
         r=self.post(f'ops/orders/{order.pk}/launch',self.launch_payload(order),c)
-        self.assertEqual(r.status_code,409);self.assertIn('accessToken',r.json()['error'])
-        self.assertFalse(BrowserLaunch.objects.exists())
+        self.assertEqual(r.status_code,200,r.content)
+        job=self.post('ops/browser/claim',{'agent_id':agent},c).json()['job']
+        self.assertEqual(job['sessionToken'],'')
+        self.assertTrue(job['accessToken'].startswith('example-access-token'))
 
     def test_launch_requires_connected_helper_and_fresh_credentials(self):
         order,_=self.create_order();c=self.ops_client()
@@ -273,16 +277,19 @@ class GuestTests(TestCase):
         RedemptionOrder.objects.filter(pk=order.pk).update(credential_expires_at=timezone.now()-timedelta(seconds=1))
         self.assertEqual(self.post(f'ops/orders/{order.pk}/launch',self.launch_payload(order),c).status_code,409)
 
-    def test_helper_pair_claim_once_report_and_no_public_token_export(self):
+    def test_helper_pair_claim_once_report_and_tokens_stay_private(self):
         order,_=self.create_order();c=self.ops_client();agent=self.pair(c)
         r=self.post(f'ops/orders/{order.pk}/launch',self.launch_payload(order),c);self.assertEqual(r.status_code,200)
         job=self.post('ops/browser/claim',{'agent_id':agent},c).json()['job']
         self.assertTrue(job['sessionToken'].startswith('example-session-cookie'))
-        self.assertNotIn('accessToken',job)
+        self.assertTrue(job['accessToken'].startswith('example-access-token'))
         self.assertIsNone(self.post('ops/browser/claim',{'agent_id':agent},c).json()['job'])
         self.assertEqual(self.post('ops/browser/report',{'agent_id':agent,'launch_id':job['id'],'status':'opened'},c).status_code,200)
         order.refresh_from_db();self.assertIsNotNone(order.browser_verified_at)
         self.assertEqual(self.client.get(f'/api/ops/orders/{order.pk}/session').status_code,404)
+        public_state=self.client.get('/api/redemption/state').content.decode()
+        self.assertNotIn('example-access-token',public_state)
+        self.assertNotIn('example-session-cookie',public_state)
 
     def test_pairing_cannot_be_used_from_different_session_or_operator(self):
         c=self.ops_client();agent=self.pair(c)
@@ -338,18 +345,81 @@ class CompanionTests(TestCase):
         self.assertFalse(verified_identity({'email':'friend@example.com','account_id':'other'},expected))
         self.assertFalse(verified_identity(None,expected))
 
-    def test_browser_restores_only_fixed_host_and_checks_identity_before_billing(self):
+    @staticmethod
+    def synthetic_job(**extra):
+        claims={'https://api.openai.com/auth':{'chatgpt_account_id':'abc'},
+                'https://api.openai.com/profile':{'email':'friend@example.com'},
+                'exp':int(time.time())+3600}
+        token='h.'+base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip('=')+'.s'
+        return {'email':'friend@example.com','account_id':'abc','sessionToken':'synthetic-cookie',
+                'accessToken':token,'expires':(timezone.now()+timedelta(hours=1)).isoformat(),**extra}
+
+    @staticmethod
+    def checkout_result(data, status=200):
+        return {'http_status':status,'data':data,'text':json.dumps(data)[:200] if status==200 else 'error'}
+
+    def mock_browser(self):
         browser=MagicMock();context=browser.new_context.return_value;page=context.new_page.return_value
-        page.url='https://chatgpt.com/settings/billing'
-        job={'email':'friend@example.com','account_id':'abc','sessionToken':'synthetic-cookie', 'expires':(timezone.now()+timedelta(hours=1)).isoformat()}
-        page.evaluate.return_value={'email':'friend@example.com','account_id':'abc'}
-        result,_=open_order(browser,job)
+        page.goto.return_value.status=200
+        page.get_by_text.return_value.filter.return_value.count.return_value=0
+        return browser,context,page
+
+    def test_browser_creates_checkout_and_opens_hosted_payment_page(self):
+        browser,context,page=self.mock_browser()
+        page.url='https://pay.openai.com/c/pay/cs_live_123'
+        checkout=self.checkout_result({'checkout_session_id':'cs_live_123','publishable_key':'pk_live_test',
+                                       'client_secret':'cs_live_123_secret_fid123'})
+        page.evaluate.side_effect=[{'email':'friend@example.com','account_id':'abc'}, checkout]
+        context.request.post.side_effect=RuntimeError('network unavailable')
+        result,_=open_order(browser,self.synthetic_job())
         self.assertIs(result,context)
         self.assertEqual(context.add_cookies.call_args.args[0][0]['domain'],'.chatgpt.com')
         self.assertEqual(page.goto.call_args_list[0].args[0],'https://chatgpt.com/robots.txt')
-        self.assertEqual(page.goto.call_args_list[-1].args[0],'https://chatgpt.com/settings/billing?source=chatgpt_web_merged#pricing')
+        self.assertEqual(page.goto.call_args_list[-1].args[0],'https://pay.openai.com/c/pay/cs_live_123#fid123')
+
+    def test_checkout_uses_complete_hosted_url_without_stripe_init(self):
+        browser,context,page=self.mock_browser()
+        page.url='https://pay.openai.com/c/pay/cs_live_9'
+        checkout=self.checkout_result({'url':'https://pay.openai.com/c/pay/cs_live_9#fid=ok'})
+        page.evaluate.side_effect=[{'accounts':['abc']}, checkout]
+        result,_=open_order(browser,self.synthetic_job(sessionToken=''))
+        self.assertIs(result,context)
+        context.add_cookies.assert_not_called()
+        self.assertEqual(page.goto.call_args_list[-1].args[0],'https://pay.openai.com/c/pay/cs_live_9#fid=ok')
+        context.request.post.assert_not_called()
+
+    def test_checkout_failure_falls_back_to_billing_and_rechecks_identity(self):
+        browser,context,page=self.mock_browser()
+        page.url='https://chatgpt.com/settings/billing'
+        identity={'email':'friend@example.com','account_id':'abc'}
+        page.evaluate.side_effect=[identity, self.checkout_result(None,status=400), identity]
+        result,_=open_order(browser,self.synthetic_job())
+        self.assertIs(result,context)
+        self.assertEqual(page.goto.call_args_list[-1].args[0],
+                         'https://chatgpt.com/settings/billing?source=chatgpt_web_merged#pricing')
+        self.assertEqual(page.evaluate.call_count,3)
+
+    def test_access_token_for_another_account_is_rejected_before_any_navigation(self):
+        job=self.synthetic_job()
+        job['accessToken']='h.'+base64.urlsafe_b64encode(json.dumps(
+            {'https://api.openai.com/auth':{'chatgpt_account_id':'other-account'},
+             'exp':int(time.time())+3600}).encode()).decode().rstrip('=')+'.s'
+        page=MagicMock()
+        with self.assertRaises(ValueError):verify_access_token(page,job)
+        page.evaluate.assert_not_called()
+
+    def test_access_token_missing_from_official_account_list_is_rejected(self):
+        job=self.synthetic_job(sessionToken='')
+        page=MagicMock()
+        page.evaluate.return_value={'accounts':['another-account']}
+        with self.assertRaisesRegex(ValueError,'官方账户列表'):
+            verify_access_token(page,job)
+
+    def test_web_identity_mismatch_closes_context(self):
+        browser,context,page=self.mock_browser()
+        page.url='https://chatgpt.com/robots.txt'
         page.evaluate.return_value={'email':'wrong@example.com','account_id':'abc'}
-        with self.assertRaises(ValueError):open_order(browser,job)
+        with self.assertRaises(ValueError):open_order(browser,self.synthetic_job())
         context.close.assert_called()
 
 

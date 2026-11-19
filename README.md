@@ -75,7 +75,7 @@ uv pip install --python .venv/bin/python --require-hashes -r requirements-browse
 
 在新开的 Chrome 中，点击右上角头像手动登录自己的 Google 账号，在「设置 → 自动填充和密码 → 付款方式」配置付款资料，完成后关闭整个窗口。如选择同步，仅启用需要的付款资料，不同步客户订单的历史记录和标签页。Google 可能要求额外验证；本工具不代填 Google 密码或绕过验证，登录和自动填卡是否可用需在本机确认。
 
-日常接单时，助手启动同一资料目录的 Chrome，通过仅监听本机的随机调试端口连接，核对账户并打开账单页。这个阶段仍有程序控制，不能保证 Google 或支付平台不触发额外验证。
+日常接单时，助手启动同一资料目录的 Chrome，通过仅监听本机的随机调试端口连接，核对账户后以客户身份调用官方 checkout 接口创建 Stripe 支付单，并打开支付页（仅 accessToken 的订单直接建单，无需恢复网页登录；建单失败且有 Cookie 时回退为打开账单页）。这个阶段仍有程序控制，不能保证 Google 或支付平台不触发额外验证。
 
 之后每天启动：
 
@@ -87,7 +87,7 @@ uv pip install --python .venv/bin/python --require-hashes -r requirements-browse
 
 - 同一份付款资料目录一次只允许一个配置窗口或助手进程使用。付款模式一次只领取一个订单；请先在后台登记本单结果、等待窗口关闭，再打开下一单。
 - Google 登录、Chrome 付款设置保存在本机 `.payment-browser/`，目录权限为 `700`，不复用日常 Chrome profile，不上传这些资料到服务器。该目录被 Git 和 Docker 构建排除。
-- 启动、订单结束/停止、验证失败、助手退出时关闭订单标签页，清理非 Google 网站的 Cookie、已访问来源的本地存储及缓存，保留 Google 登录和 Chrome 付款资料。每次仍需核对订单邮箱和账户 ID 才进入账单页。
+- 启动、订单结束/停止、验证失败、助手退出时关闭订单标签页，清理非 Google 网站的 Cookie、已访问来源的本地存储及缓存，保留 Google 登录和 Chrome 付款资料。每次仍需核对订单邮箱和账户 ID，建单后才打开支付页。
 - 付款模式的浏览器数据会落盘。若强制终止或手动关闭整个 Chrome，清理可能无法完成，下次启动会再次清理已知订单站点及非 Google Cookie；这不保证磁盘上的历史记录或崩溃残留被彻底擦除。使用完可改回默认临时模式；如需移除付款资料，先关闭助手和 Chrome，再在本机删除 `.payment-browser/`。
 - 只运行本机助手即可使用此模式，不依赖新的服务端接口。后台帮助提示随下次服务器部署更新。
 
@@ -116,9 +116,9 @@ Compose 为应用容器配置独立的出站网络，以访问地址来源；应
 - 管理员密码使用 Argon2；TOTP 防重放，后台与助手均要求 30 分钟内完成 MFA。Session Cookie 为 HttpOnly / SameSite Strict，生产加 Secure。
 - 所有 POST 校验 CSRF 和 JSON 类型。对卡密校验、Session 预览、提交、生成卡密和助手轮询分别限速，数据库共享计数。
 - 卡密 160 位随机，数据库只保留 HMAC 摘要；一次核销使用事务、锁与唯一约束。日额度默认全站 ¥10,000，单卡面值上限默认 ¥5,000。
-- 用户确认后只加密保存履约必要字段；`accessToken` 仅检查输入格式，不持久保存；不保存任意 JSON 附加字段。会话 Cookie 使用 Fernet 认证加密。
+- 用户确认后只加密保存履约必要字段；`accessToken` 与会话 Cookie 均使用 Fernet 认证加密保存，accessToken 仅用于以客户身份创建官方支付单；不保存任意 JSON 附加字段。
 - 凭证可用期限取所填到期时间与 6 小时中较早者；过期即禁止读取。完成或转退款即时清空；另须**至少每小时**运行 `cleanup_security` 物理清理过期密文与过期任务。
-- 审计与资金状态更新同事务，不记录 Session、卡密、密码、原始邮箱或请求正文；不向管理员网页返回会话令牌。只有认证且已配对的本地助手能一次领取相应任务 Cookie。
+- 审计与资金状态更新同事务，不记录 Session、卡密、密码、原始邮箱或请求正文；不向管理员网页返回会话令牌。只有认证且已配对的本地助手能一次领取相应任务的会话 Cookie 与 accessToken。
 - 请求体限额为 256KB，原始 Session 文本限 128KB。Django 和 `deploy/Caddyfile` 同步设置。API 禁缓存；CSP 禁内联脚本和 iframe；所有动态显示文本转义。
 - 系统无法防御已完全控制管理员电脑、宿主机、数据库 owner 或加密密钥的攻击者。服务端清理不等于远程撤销官方会话，也不清理历史备份；用户可在官方账户安全设置撤销会话。
 
@@ -173,3 +173,15 @@ node tests/test_i18n.js
 ```bash
 .venv/bin/python tests/browser_i18n.py
 ```
+
+### 支付宝网页收款与自动发码
+
+访客打开 `/pay`，填写邮箱并选择已上架的 GPT 方案；服务端持久化订单，支付宝通知或主动查单确认到账后生成一张兑换卡。重复通知复用同一卡，邮件失败重试原码。沙箱可直接体验 ¥0.01，体验卡不可用于真实兑换。回跳页为 `/pay/return`，只通过当前访客会话绑定的订单查询状态。
+
+本地运行 `bash scripts/dev.sh`，另开终端运行 `.venv/bin/python manage.py alipay_worker`。Compose 已包含 `payment-worker`，每 30 秒恢复未决支付和重试邮件；离线期间状态保留，重启后恢复。不要依赖浏览器停留来确认付款。产品价格沿用商品表，不自动上架或虚构价格。
+
+发信优先读取 `RESEND_API_KEY` 并请求 Resend HTTPS API，使用订单 ID 保持发送幂等；未配置 Key 时使用 `EMAIL_HOST`、`EMAIL_PORT`、`EMAIL_HOST_USER`、`EMAIL_HOST_PASSWORD` 及 TLS/SSL 选项。默认发件人 `no-reply@ringguard.app`。生产需要在邮件服务商确认域名授权；凭证仅通过环境变量注入。SMTP 无法提供跨网络超时的严格投递去重，重试始终发送原兑换码。
+
+本地默认读取项目根目录受保护的 `.alipay-sandbox.json`。生产显式配置 `ALIPAY_ENV=production`，同一应用的 `ALIPAY_APP_ID`、PKCS#1 原始 `ALIPAY_PRIVATE_KEY`、`ALIPAY_PUBLIC_KEY` 和 `ALIPAY_SELLER_ID`；不要把生产密钥粘贴到聊天、源码或日志。`ALIPAY_NOTIFY_URL` 可选：有公网 HTTPS 通知入口时设为站点 `/pay/notify`，否则保持省略并运行支付 worker。上线前必须实测所选结果确认链路和生产邮件，当前本地验收不代表生产就绪。
+
+运营退款接口要求管理员登录和新鲜 MFA：`POST /api/ops/payments/{order_id}/refund`，JSON 包含 `request_key`（退款 UUID）、`amount_cents`、`reason`、`confirmed:true`；同一次退款重试必须保持全部参数相同。退款未确认时等待至少 10 秒，再 `POST /api/ops/refunds/{refund_id}/query`。退款会作废未使用卡密；已兑换卡由人工核对履约后处理，不自动退款。访客可以通过 `/pay/orders/{order_id}/close` 关闭同一会话的未付款订单，关闭前先查询付款状态。
