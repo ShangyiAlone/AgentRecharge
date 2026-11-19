@@ -18,3 +18,4 @@ backups/
 session-*.json
 *.log
 ._*
+/.alipay-sandbox.json

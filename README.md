@@ -173,15 +173,3 @@ node tests/test_i18n.js
 ```bash
 .venv/bin/python tests/browser_i18n.py
 ```
-
-### 支付宝网页收款与自动发码
-
-访客打开 `/pay`，填写邮箱并选择已上架的 GPT 方案；服务端持久化订单，支付宝通知或主动查单确认到账后生成一张兑换卡。重复通知复用同一卡，邮件失败重试原码。沙箱可直接体验 ¥0.01，体验卡不可用于真实兑换。回跳页为 `/pay/return`，只通过当前访客会话绑定的订单查询状态。
-
-本地运行 `bash scripts/dev.sh`，另开终端运行 `.venv/bin/python manage.py alipay_worker`。Compose 已包含 `payment-worker`，每 30 秒恢复未决支付和重试邮件；离线期间状态保留，重启后恢复。不要依赖浏览器停留来确认付款。产品价格沿用商品表，不自动上架或虚构价格。
-
-发信优先读取 `RESEND_API_KEY` 并请求 Resend HTTPS API，使用订单 ID 保持发送幂等；未配置 Key 时使用 `EMAIL_HOST`、`EMAIL_PORT`、`EMAIL_HOST_USER`、`EMAIL_HOST_PASSWORD` 及 TLS/SSL 选项。默认发件人 `no-reply@ringguard.app`。生产需要在邮件服务商确认域名授权；凭证仅通过环境变量注入。SMTP 无法提供跨网络超时的严格投递去重，重试始终发送原兑换码。
-
-本地默认读取项目根目录受保护的 `.alipay-sandbox.json`。生产显式配置 `ALIPAY_ENV=production`，同一应用的 `ALIPAY_APP_ID`、PKCS#1 原始 `ALIPAY_PRIVATE_KEY`、`ALIPAY_PUBLIC_KEY` 和 `ALIPAY_SELLER_ID`；不要把生产密钥粘贴到聊天、源码或日志。`ALIPAY_NOTIFY_URL` 可选：有公网 HTTPS 通知入口时设为站点 `/pay/notify`，否则保持省略并运行支付 worker。上线前必须实测所选结果确认链路和生产邮件，当前本地验收不代表生产就绪。
-
-运营退款接口要求管理员登录和新鲜 MFA：`POST /api/ops/payments/{order_id}/refund`，JSON 包含 `request_key`（退款 UUID）、`amount_cents`、`reason`、`confirmed:true`；同一次退款重试必须保持全部参数相同。退款未确认时等待至少 10 秒，再 `POST /api/ops/refunds/{refund_id}/query`。退款会作废未使用卡密；已兑换卡由人工核对履约后处理，不自动退款。访客可以通过 `/pay/orders/{order_id}/close` 关闭同一会话的未付款订单，关闭前先查询付款状态。
