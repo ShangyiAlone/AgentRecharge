@@ -31,7 +31,6 @@ GOOGLE_DOMAINS = ('google.com', 'google.com.hk', 'google.cn')
 CHATGPT_SESSION_COOKIE = '__Secure-next-auth.session-token'
 # NextAuth.js v4 reserves 163 bytes for the cookie name and attributes.
 SESSION_COOKIE_CHUNK_SIZE = 4096 - 163
-BILLING_URL = 'https://chatgpt.com/settings/billing?source=chatgpt_web_merged#pricing'
 CHATGPT_LOGIN_PROMPT = re.compile(
     r'^(?:Your session has expired|Please log in again to continue using the app|'
     r'(?:(?:您|你)的)?(?:登录)?会话已过期)[.!。]?$', re.IGNORECASE,
@@ -747,7 +746,6 @@ def open_order(browser, job, *, session_only=False, diagnose_session=False):
             if diagnose_session:
                 print('建单诊断 · 未能通过官方界面进入支付页，回退为接口建单（Cookie 认证，无 Bearer，逐字段对齐官方请求）。')
         stage = '创建官方支付单'
-        fallback_billing = False
         settings = checkout_settings(page)
         body = official_checkout_body(settings) if cookie_mode else hosted_checkout_body(settings)
         try:
@@ -763,21 +761,21 @@ def open_order(browser, job, *, session_only=False, diagnose_session=False):
                 print(f'建单诊断 · 支付链接（仅显示在本终端，可复制到其他浏览器打开）：{pay_url}')
         except CheckoutError as error:
             if not cookie_mode:
-                raise OrderOpenError(f'{error}。该订单没有网页 Cookie，无法回退到人工账单页。') from None
-            print(f'官方支付单创建未成功（{error}）。已回退为打开账单页，请人工核对账户后手动升级付款。')
-            pay_url, fallback_billing = BILLING_URL, True
+                raise OrderOpenError(f'{error}。该订单没有网页 Cookie，窗口里也无法手动升级。') from None
+            # 接口建单失败时不再跳转账单页：窗口已停在官方升级入口，管理员手动点击升级即可。
+            raise OrderOpenError(
+                f'接口建单未成功（{error}）。网页已停在官方升级入口，可在窗口中手动点击升级完成付款。') from None
         stage = '打开支付页'
         response = page.goto(pay_url, wait_until='domcontentloaded', timeout=45000)
         if response is not None and response.status >= 400:
-            raise OrderOpenError(f"{'账单页' if fallback_billing else '支付页'}返回 HTTP {response.status}。")
+            raise OrderOpenError(f'支付页返回 HTTP {response.status}。')
         if cookie_mode:
             stage = '核对支付页登录状态'
-            page_name = '账单页' if fallback_billing else '支付页'
             # Observe the page briefly so client-side login prompts can render after navigation.
             page.wait_for_timeout(3000)
-            check_chatgpt_page_login(page, page_name)
+            check_chatgpt_page_login(page, '支付页')
             verify_chatgpt_session(page, job)
-            check_chatgpt_page_login(page, page_name)
+            check_chatgpt_page_login(page, '支付页')
             if diagnose_session:
                 print('会话诊断 · 页面加载后账户仍匹配，本次会话验证通过。')
         elif diagnose_session:
@@ -797,14 +795,20 @@ def open_order(browser, job, *, session_only=False, diagnose_session=False):
                 print('支付页诊断 · 页面内加载检查未完成（不影响订单窗口）。')
         return context, expires
     except (Exception, KeyboardInterrupt) as error:
-        if context is not None:
-            try:
-                context.close()
-            except Exception:
-                print('订单窗口清理失败，请退出助手并关闭专用 Chrome 后再试。')
-        if isinstance(error, (OrderOpenError, CheckoutError, KeyboardInterrupt)):
+        if isinstance(error, KeyboardInterrupt):
+            if context is not None:
+                try:
+                    context.close()
+                except Exception:
+                    print('订单窗口清理失败，请退出助手并关闭专用 Chrome 后再试。')
             raise
-        raise OrderOpenError(f'{stage}失败（{browser_error_detail(error)}）。') from None
+        # 失败时保留已打开的窗口，管理员可直接手动接手；窗口随后台登记结果或助手退出关闭。
+        if isinstance(error, (OrderOpenError, CheckoutError)):
+            error.context = context
+            raise
+        wrapped = OrderOpenError(f'{stage}失败（{browser_error_detail(error)}）。')
+        wrapped.context = context
+        raise wrapped from None
 
 
 def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only=False, diagnose_session=False):
@@ -879,11 +883,11 @@ def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only
                                   '已打开支付页。请在页面核对邮箱、方案与金额后手动付款并登记。')
                         print(f"订单 {job['order_id'][:8]}：账户已核对，{result}")
                     except Exception as error:
-                        if context:
-                            try:
-                                context.close()
-                            except Exception:
-                                print('订单窗口清理失败，请退出助手并关闭专用 Chrome 后再试。')
+                        keep_context = getattr(error, 'context', None) or context
+                        if keep_context is not None:
+                            # 失败不关窗：管理员可在保留的窗口里手动接手本单。
+                            contexts.append((job['order_id'], keep_context,
+                                             datetime.fromisoformat(job['expires']).timestamp()))
                         try:
                             api.request('ops/browser/report', {'agent_id': agent, 'launch_id': job['id'], 'status': 'failed'})
                         except Exception:
@@ -892,6 +896,8 @@ def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only
                                   else f'向后台登记浏览器结果失败（HTTP {error.status}）。' if isinstance(error, ApiError)
                                   else '向后台登记浏览器结果失败。')
                         print(f'订单打开失败：{reason} 助手未执行支付。')
+                        if keep_context is not None:
+                            print('网页窗口已保留，可在窗口中手动继续本单；在后台登记本单结果后窗口会自动关闭，也可直接手动关闭窗口。')
                         if isinstance(error, ApiError) and error.status in (401, 403):
                             raise
                     finally:

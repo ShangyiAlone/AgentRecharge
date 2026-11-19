@@ -417,18 +417,20 @@ class CompanionTests(TestCase):
         self.assertEqual(page.goto.call_args_list[-1].args[0],'https://pay.openai.com/c/pay/cs_live_9#fid=ok')
         context.request.post.assert_not_called()
 
-    def test_checkout_failure_falls_back_to_billing_and_rechecks_identity(self):
+    def test_checkout_failure_keeps_entry_window_and_reports_manual_path(self):
         browser,context,page=self.mock_browser()
         self.hide_upgrade_button(page)
-        page.url='https://chatgpt.com/settings/billing'
+        page.url='https://chatgpt.com/#pricing'
         identity={'email':'friend@example.com','account_id':'abc'}
-        page.evaluate.side_effect=[identity, self.checkout_result(None,status=400), identity]
+        page.evaluate.side_effect=[identity, self.checkout_result(None,status=400)]
         with patch.dict(os.environ,{'CHATGPT_BILLING_COUNTRY':'US','CHATGPT_BILLING_CURRENCY':'USD'}):
-            result,_=open_order(browser,self.synthetic_job())
-        self.assertIs(result,context)
-        self.assertEqual(page.goto.call_args_list[-1].args[0],
-                         'https://chatgpt.com/settings/billing?source=chatgpt_web_merged#pricing')
-        self.assertEqual(page.evaluate.call_count,3)
+            with self.assertRaisesRegex(ValueError,'接口建单未成功') as caught:
+                open_order(browser,self.synthetic_job())
+        self.assertIs(caught.exception.context,context)
+        context.close.assert_not_called()
+        # 失败不再跳转账单页：窗口停在官方升级入口，管理员手动点击升级。
+        self.assertEqual([call.args[0] for call in page.goto.call_args_list],
+                         ['https://chatgpt.com/robots.txt', 'https://chatgpt.com/#pricing'])
 
     def test_access_token_for_another_account_is_rejected_before_any_navigation(self):
         job=self.synthetic_job()
@@ -446,12 +448,13 @@ class CompanionTests(TestCase):
         with self.assertRaisesRegex(ValueError,'官方账户列表'):
             verify_access_token(page,job)
 
-    def test_web_identity_mismatch_closes_context(self):
+    def test_web_identity_mismatch_keeps_window_for_manual_review(self):
         browser,context,page=self.mock_browser()
         page.url='https://chatgpt.com/robots.txt'
         page.evaluate.return_value={'email':'wrong@example.com','account_id':'abc'}
-        with self.assertRaises(ValueError):open_order(browser,self.synthetic_job())
-        context.close.assert_called()
+        with self.assertRaises(ValueError) as caught:open_order(browser,self.synthetic_job())
+        self.assertIs(caught.exception.context,context)
+        context.close.assert_not_called()
 
     def test_diagnose_mode_reports_checkout_fields_and_payment_page_state(self):
         browser,context,page=self.mock_browser()

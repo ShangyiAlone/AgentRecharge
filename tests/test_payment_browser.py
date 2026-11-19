@@ -251,7 +251,7 @@ class PaymentCommandTests(SimpleTestCase):
         self.assertEqual(reports, [('first-launch', 'opened'), ('next-launch', 'opened')])
         next_browser.close.assert_called_once()
 
-    def test_identity_mismatch_cleans_persistent_context(self):
+    def test_identity_mismatch_cleans_persistent_context_when_closed(self):
         raw = MagicMock()
         raw.new_page.return_value.evaluate.return_value = {'email': 'wrong@example.test', 'account_id': 'other'}
         browser = MagicMock()
@@ -259,8 +259,12 @@ class PaymentCommandTests(SimpleTestCase):
         job = {'email': 'expected@example.test', 'account_id': 'expected',
                'sessionToken': 'synthetic-session',
                'expires': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError) as caught:
             open_order(browser, job)
+        # Failure no longer closes the window; the operator keeps it for manual work.
+        context = caught.exception.context
+        # Closing later (result registered in admin, or assistant exit) still cleans the profile.
+        context.close()
         raw.new_cdp_session.return_value.send.assert_any_call(
             'Storage.clearDataForOrigin', {'origin': 'https://chatgpt.com', 'storageTypes': 'all'})
         raw.close.assert_called_once()
@@ -297,34 +301,31 @@ class PaymentCommandTests(SimpleTestCase):
                     self.assertEqual(options, {'domain': '.chatgpt.com', 'path': '/', 'secure': True,
                                                'httpOnly': True, 'sameSite': 'Lax', 'expires': expiry.timestamp()})
 
-    def test_checkout_failure_falls_back_to_billing_and_still_rechecks_login(self):
+    def test_checkout_failure_keeps_pricing_modal_for_manual_upgrade(self):
         identity = {'email': 'order@example.test', 'account_id': 'synthetic-account'}
         job = {**identity, 'sessionToken': 'synthetic-session',
                'expires': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
-        checkout_failure = {'http_status': 400, 'data': None, 'text': ''}
-        for prompt_counts, session_after_navigation, message in (
-                ([0, 1], identity, '账单页要求重新登录'),
-                ([0, 0], {'http_status': 401}, '会话接口返回 HTTP 401')):
-            with self.subTest(prompt_counts=prompt_counts, message=message), \
-                    patch.dict(os.environ, {'CHATGPT_BILLING_COUNTRY': 'US',
-                                            'CHATGPT_BILLING_CURRENCY': 'USD'}):
-                browser = MagicMock()
-                context = browser.new_context.return_value
-                page = context.new_page.return_value
-                page.url = 'https://chatgpt.com/settings/billing'
-                # The official pricing modal offers no upgrade button; the API path runs.
-                page.locator.return_value.first.is_visible.return_value = False
-                page.get_by_role.return_value.first.wait_for.side_effect = RuntimeError('no button')
-                page.goto.return_value.status = 200
-                page.get_by_text.return_value.filter.return_value.count.side_effect = prompt_counts
-                page.evaluate.side_effect = [identity, checkout_failure, session_after_navigation]
+        browser = MagicMock()
+        context = browser.new_context.return_value
+        page = context.new_page.return_value
+        page.url = 'https://chatgpt.com/#pricing'
+        # The official pricing modal offers no upgrade button; the API path runs and fails.
+        page.locator.return_value.first.is_visible.return_value = False
+        page.get_by_role.return_value.first.wait_for.side_effect = RuntimeError('no button')
+        page.goto.return_value.status = 200
+        page.get_by_text.return_value.filter.return_value.count.return_value = 0
+        page.evaluate.side_effect = [identity, {'http_status': 400, 'data': None, 'text': ''}]
+        with patch.dict(os.environ, {'CHATGPT_BILLING_COUNTRY': 'US',
+                                     'CHATGPT_BILLING_CURRENCY': 'USD'}):
+            with self.assertRaisesRegex(OrderOpenError, '接口建单未成功') as caught:
+                open_order(browser, job)
+        self.assertIs(caught.exception.context, context)
+        context.close.assert_not_called()
+        # No billing-page navigation: the window stays on the official entry for manual work.
+        self.assertEqual([call.args[0] for call in page.goto.call_args_list],
+                         ['https://chatgpt.com/robots.txt', 'https://chatgpt.com/#pricing'])
 
-                with self.assertRaisesRegex(OrderOpenError, message):
-                    open_order(browser, job)
-
-                context.close.assert_called_once()
-
-    def test_official_upgrade_entry_rejections_close_context(self):
+    def test_official_upgrade_entry_rejections_keep_window(self):
         identity = {'email': 'order@example.test', 'account_id': 'synthetic-account'}
         job = {**identity, 'sessionToken': 'synthetic-session',
                'expires': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
@@ -339,10 +340,11 @@ class PaymentCommandTests(SimpleTestCase):
                 page.get_by_text.return_value.filter.return_value.count.return_value = prompt_count
                 page.evaluate.side_effect = [identity]
 
-                with self.assertRaisesRegex(OrderOpenError, message):
+                with self.assertRaisesRegex(OrderOpenError, message) as caught:
                     open_order(browser, job)
 
-                context.close.assert_called_once()
+                self.assertIs(caught.exception.context, context)
+                context.close.assert_not_called()
 
     def test_session_only_opens_home_after_verifying_identity(self):
         identity = {'email': 'order@example.test', 'account_id': 'synthetic-account'}
