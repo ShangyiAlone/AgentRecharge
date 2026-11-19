@@ -601,9 +601,13 @@ def open_order(browser, job, *, session_only=False, diagnose_session=False):
         fallback_billing = False
         try:
             data = chatgpt_checkout(page, job)
+            if diagnose_session:
+                print(f"建单诊断 · 官方响应字段：{', '.join(sorted(data)) or '（空）'}")
             pay_url = checkout_payment_url(context, data, cookie_mode)
             if not pay_url:
                 raise CheckoutError('官方响应里没有可用的支付链接')
+            if diagnose_session:
+                print(f'建单诊断 · 支付链接（仅显示在本终端，可复制到其他浏览器打开）：{pay_url}')
         except CheckoutError as error:
             if not cookie_mode:
                 raise OrderOpenError(f'{error}。该订单没有网页 Cookie，无法回退到人工账单页。') from None
@@ -622,6 +626,21 @@ def open_order(browser, job, *, session_only=False, diagnose_session=False):
             check_chatgpt_page_login(page, 'ChatGPT 账单页')
             if diagnose_session:
                 print('会话诊断 · 页面加载后账户仍匹配，本次会话验证通过。')
+        elif diagnose_session:
+            # 诊断模式：报告最终落地页与 Stripe 支付表单加载情况；检查失败不影响订单窗口。
+            print(f'支付页诊断 · 最终页面：{page.url}')
+            try:
+                page.wait_for_timeout(3000)
+                state = page.evaluate("""() => ({
+                  stripe_global: typeof window.Stripe !== 'undefined',
+                  stripe_frames: document.querySelectorAll('iframe[src*="stripe.com"]').length,
+                  card_fields: document.querySelectorAll('[data-elements-stable-field-name], input[name="cardNumber"], input[autocomplete="cc-number"]').length,
+                })""")
+                state = state if isinstance(state, dict) else {}
+                print(f"支付页诊断 · Stripe 全局脚本：{'已加载' if state.get('stripe_global') else '未加载'}；"
+                      f"Stripe iframe：{state.get('stripe_frames', 0)} 个；卡号输入字段：{state.get('card_fields', 0)} 个。")
+            except Exception:
+                print('支付页诊断 · 页面内加载检查未完成（不影响订单窗口）。')
         return context, expires
     except (Exception, KeyboardInterrupt) as error:
         if context is not None:
@@ -651,6 +670,8 @@ def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only
     print('助手会核对账户身份、以客户身份调用官方 checkout 接口创建 Stripe 支付单并打开支付页；不自动支付。')
     if session_only:
         print('仅加载会话：核对订单账户后打开 ChatGPT 首页。')
+    if diagnose_session:
+        print('诊断模式：建单响应、支付链接与支付页加载情况只显示在本终端，不回传服务器。')
     if browser_mode == 'payment':
         print('付款模式：复用本机 Google/付款设置，一次仅处理一单。')
         print('订单结束或退出时清理网站会话；浏览器资料保存在本机 .payment-browser/，不执行付款。')
@@ -743,22 +764,21 @@ def main():
     parser.add_argument('--browser-channel', choices=('chrome', 'msedge'), default='chrome',
                         help='临时订单窗口使用 chrome（默认）或 msedge（Microsoft Edge）')
     parser.add_argument('--session-only', action='store_true', help='核对订单账户后打开 ChatGPT 首页')
-    parser.add_argument('--diagnose-session', action='store_true', help='打开 ChatGPT 首页并显示各阶段的会话校验结果')
+    parser.add_argument('--diagnose-session', action='store_true', help='在本地终端显示建单、支付链接与支付页加载的诊断信息')
     parser.add_argument('--setup-payment-browser', action='store_true', help='首次手动配置付款浏览器，无需管理员登录')
     args = parser.parse_args()
     if not args.setup_payment_browser and not args.server:
         parser.error('运行助手需要 --server；首次配置可单独使用 --setup-payment-browser。')
     if args.browser_channel == 'msedge' and (args.browser_mode == 'payment' or args.setup_payment_browser):
         parser.error('--browser-channel msedge 适用于临时模式。')
-    session_only = args.session_only or args.diagnose_session
-    if session_only and args.setup_payment_browser:
+    if (args.session_only or args.diagnose_session) and args.setup_payment_browser:
         parser.error('--session-only 和 --diagnose-session 需要使用 --server 运行接单助手。')
     try:
         if args.setup_payment_browser:
             with payment_profile_lock() as profile:
                 setup_payment_browser(profile)
         else:
-            run(Api(args.server), args.browser_mode, args.browser_channel, session_only=session_only,
+            run(Api(args.server), args.browser_mode, args.browser_channel, session_only=args.session_only,
                 diagnose_session=args.diagnose_session)
     except KeyboardInterrupt:
         print('\n助手已退出，浏览器窗口已关闭。')

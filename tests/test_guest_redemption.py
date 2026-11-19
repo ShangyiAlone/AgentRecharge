@@ -422,6 +422,21 @@ class CompanionTests(TestCase):
         with self.assertRaises(ValueError):open_order(browser,self.synthetic_job())
         context.close.assert_called()
 
+    def test_diagnose_mode_reports_checkout_fields_and_payment_page_state(self):
+        browser,context,page=self.mock_browser()
+        page.url='https://pay.openai.com/c/pay/cs_live_5#fid=abc'
+        checkout=self.checkout_result({'url':'https://pay.openai.com/c/pay/cs_live_5#fid=abc',
+                                       'checkout_session_id':'cs_live_5','publishable_key':'pk_live_x',
+                                       'client_secret':'cs_live_5_secret_abc'})
+        page.evaluate.side_effect=[{'email':'friend@example.com','account_id':'abc'}, checkout,
+                                   {'stripe_global':False,'stripe_frames':0,'card_fields':2}]
+        with patch('builtins.print') as logs:
+            open_order(browser,self.synthetic_job(),diagnose_session=True)
+        text='\n'.join(entry.args[0] for entry in logs.call_args_list)
+        self.assertIn('checkout_session_id',text)
+        self.assertIn('cs_live_5#fid=abc',text)
+        self.assertIn('卡号输入字段：2 个',text)
+
 
 class AddressSourceTests(SimpleTestCase):
     def source(self):

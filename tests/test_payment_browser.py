@@ -147,8 +147,9 @@ class PaymentCommandTests(SimpleTestCase):
         factory.assert_not_called()
         api.assert_not_called()
 
-    def test_session_options_load_homepage(self):
-        for option in ('--session-only', '--diagnose-session'):
+    def test_session_options_change_run_modes(self):
+        for option, session_only, diagnose in (('--session-only', True, False),
+                                               ('--diagnose-session', False, True)):
             with self.subTest(option=option), \
                     patch('sys.argv', ['fulfillment_browser.py', '--server', 'https://example.test',
                                        '--browser-mode', 'payment', option]), \
@@ -156,8 +157,8 @@ class PaymentCommandTests(SimpleTestCase):
                     patch('scripts.fulfillment_browser.run') as start:
                 main()
 
-                start.assert_called_once_with(api.return_value, 'payment', 'chrome', session_only=True,
-                                              diagnose_session=option == '--diagnose-session')
+                start.assert_called_once_with(api.return_value, 'payment', 'chrome', session_only=session_only,
+                                              diagnose_session=diagnose)
 
     def test_payment_run_waits_for_first_order_to_finish_before_claiming_again(self):
         factory, modules = self.playwright_module()
