@@ -50,6 +50,22 @@ class CatalogTests(TestCase):
         for hidden in (self.draft, self.claude):
             self.assertEqual(self.client.get(f'/products/{hidden.pk}').status_code, 404)
 
+    def test_home_and_configurable_product_details(self):
+        self.assertTemplateUsed(self.client.get('/'), 'catalog.html')
+        self.assertTemplateUsed(self.client.get('/redeem'), 'index.html')
+        response = self.save_product(self.operator_client(), details='第一段\n<script>sample</script>')
+        self.assertEqual(response.status_code, 200)
+        detail = self.client.get(f'/products/{self.product.pk}')
+        self.assertContains(detail, '第一段<br>&lt;script&gt;sample&lt;/script&gt;')
+        self.assertContains(detail, 'id="product-contacts"')
+        self.assertContains(detail, 'href="/redeem"')
+
+    def test_product_detail_validation_and_legacy_updates(self):
+        admin = self.operator_client()
+        self.assertEqual(self.save_product(admin, details='详情正文').status_code, 200)
+        self.assertEqual(self.save_product(admin).json()['product']['details'], '详情正文')
+        self.assertEqual(self.save_product(admin, details='x' * 4001).status_code, 400)
+
     def test_empty_catalog_and_product_text_are_safe(self):
         Product.objects.filter(platform='GPT').update(active=False)
         self.assertContains(self.client.get('/products'), 'GPT 代充服务')

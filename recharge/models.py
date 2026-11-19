@@ -9,6 +9,7 @@ class Product(models.Model):
     name = models.CharField(max_length=80)
     platform = models.CharField(max_length=40)
     description = models.CharField(max_length=240)
+    details = models.TextField(max_length=4000, blank=True, default='')
     target_label = models.CharField(max_length=40, default='平台公开账号 ID')
     target_help = models.CharField(max_length=200, default='仅填写可用于官方赠送或代充的公开账号标识。不要填写密码、Cookie 或 Token。')
     sale_cents = models.PositiveIntegerField(null=True, blank=True)

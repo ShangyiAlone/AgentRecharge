@@ -71,7 +71,7 @@ class GuestTests(TestCase):
         return {'version':order.version,'request_key':str(uuid.uuid4())}
 
     def test_user_page_has_no_registration_or_navigation(self):
-        r=self.client.get('/')
+        r=self.client.get('/redeem')
         self.assertEqual(r.status_code,200)
         self.assertNotContains(r,'登录 / 注册')
         self.assertNotContains(r,'<nav')

@@ -2,7 +2,7 @@
 
 所有写接口使用 POST JSON、同源 session cookie、`X-CSRFToken`。先 `GET /api/session` 获取 CSRF；后台登录会更新 token。接口错误为 `{"error":"中文提示"}`，不回显原始输入。用户不注册、不登录本系统。
 
-## 用户端（仅首页一个页面）
+## 用户端（商品首页与卡密兑换）
 
 | 路径 | 方法与请求 |
 | --- | --- |

@@ -57,6 +57,7 @@
     editor.elements.name.value = product?.name || '';
     editor.elements.platform.value = product?.platform || 'GPT';
     editor.elements.description.value = product?.description || '';
+    editor.elements.details.value = product?.details || '';
     editor.elements.price.value = product?.sale_cents == null ? '' : (product.sale_cents / 100).toFixed(2);
     editor.elements.active.value = String(product?.active || false);
     const title = document.getElementById('product-editor-title');
@@ -104,6 +105,7 @@
         platform: editor.elements.platform.value,
         name: editor.elements.name.value,
         description: editor.elements.description.value,
+        details: editor.elements.details.value,
         sale_cents: saleCents,
         active,
         target_label: editing?.target_label || '充值账户 ID / 邮箱',

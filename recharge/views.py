@@ -95,7 +95,7 @@ def user_json(user):
 
 def product_json(product):
     return {'id': str(product.pk), 'name': product.name, 'platform': product.platform,
-            'description': product.description, 'target_label': product.target_label,
+            'description': product.description, 'details': product.details, 'target_label': product.target_label,
             'target_help': product.target_help, 'sale_cents': product.sale_cents, 'active': product.active}
 
 
@@ -279,6 +279,14 @@ def ops_products(request, data):
         raise Problem('请明确设置上架状态。')
     fields['active'] = data['active']
     fields['sale_cents'] = None if data.get('sale_cents') is None and not fields['active'] else cents_field(data, 'sale_cents')
+    if 'details' in data:
+        details = data['details']
+        if not isinstance(details, str) or len(details) > 4000:
+            raise Problem('商品详情最多 4000 字。')
+        details = details.replace('\r\n', '\n').replace('\r', '\n').strip()
+        if any(ord(char) < 32 and char not in '\n\t' or ord(char) == 127 for char in details):
+            raise Problem('输入包含不允许的控制字符。')
+        fields['details'] = details
     with transaction.atomic():
         if data.get('id'):
             product = Product.objects.select_for_update().get(pk=services.request_uuid(data, 'id'))

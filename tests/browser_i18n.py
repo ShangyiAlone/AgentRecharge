@@ -35,7 +35,7 @@ def fixture_page(browser, language, locale, admin=False):
     def route_request(route):
         url = urlsplit(route.request.url)
         path = url.path
-        templates = {'/': 'index.html', '/admin': 'admin.html', '/admin/products': 'products_admin.html'}
+        templates = {'/redeem': 'index.html', '/admin': 'admin.html', '/admin/products': 'products_admin.html'}
         if path in templates:
             return route.fulfill(body=render_to_string(templates[path]), content_type='text/html')
         if path.startswith('/static/'):
@@ -94,7 +94,7 @@ def fixture_page(browser, language, locale, admin=False):
 
     page.on('pageerror', lambda error: data['errors'].append(str(error)))
     page.route('**/*', route_request)
-    page.goto(BASE + ('/admin' if admin else '/') + '?lang=' + language)
+    page.goto(BASE + ('/admin' if admin else '/redeem') + '?lang=' + language)
     return context, page, data, order
 
 
@@ -167,7 +167,7 @@ with sync_playwright() as p:
         page.locator('[data-action=refresh-result]').click()
         expect(page.locator('.wizard-content .notice')).to_have_text(RAW_NOTE)
         assert page.locator('#app script').count() == 0
-        page.goto(BASE + '/')
+        page.goto(BASE + '/redeem')
         page.locator('[data-action=refresh-result]').wait_for()
         assert page.locator('html').get_attribute('lang') == language
         assert not data['errors'], data['errors']

@@ -4,12 +4,14 @@ from recharge.views import health, ops_products
 from recharge import catalog_views as catalog
 
 urlpatterns = [
+    path('', catalog.catalog, name='home'),
+    path('redeem', views.index, name='redeem'),
     path('products', catalog.catalog, name='catalog'),
     path('products/services/<slug:platform>', catalog.service_detail, name='service-detail'),
     path('products/<uuid:pk>', catalog.detail, name='product-detail'),
     path('admin/products', catalog.manage, name='products-admin'),
     path('api/ops/products', ops_products),
-    path('', views.index), path('admin', views.admin), path('admin/', views.admin), path('healthz', health),
+    path('admin', views.admin), path('admin/', views.admin), path('healthz', health),
     path('api/session', views.session),
     path('api/admin/login', views.admin_login), path('api/admin/logout', views.admin_logout),
     path('api/redemption/state', views.state), path('api/redemption/verify', views.verify),
