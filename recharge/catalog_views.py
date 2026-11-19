@@ -7,11 +7,13 @@ from django.views.decorators.http import require_GET
 
 from .models import Product
 
-CATALOG_PLATFORMS = ('GPT', 'Gemini')
 SERVICES = {
-    'GPT': ('GPT 代充服务', '联系商家确认 GPT 会员方案、账号地区、价格及人工处理方式。'),
-    'Gemini': ('Gemini 代充服务', '联系商家确认 Gemini / Google AI 会员方案、账号地区、价格及人工处理方式。'),
+    'GPT': ('GPT 代充服务', '联系商家确认 GPT 会员方案、账号地区、价格及人工处理方式。', 'chatgpt.webp'),
+    'Gemini': ('Gemini 代充服务', '联系商家确认 Gemini / Google AI 会员方案、账号地区、价格及人工处理方式。', 'gemini.png'),
+    'Claude Code': ('Claude Code 服务', '联系商家确认 Claude Code 方案、价格及办理方式。', 'claude.webp'),
 }
+CATALOG_PLATFORMS = tuple(SERVICES)
+SERVICE_SLUGS = {platform.lower().replace(' ', '-'): platform for platform in CATALOG_PLATFORMS}
 
 
 def available_products():
@@ -19,14 +21,16 @@ def available_products():
 
 
 def service_product(platform):
-    name, description = SERVICES[platform]
+    name, description, cover = SERVICES[platform]
     return {'platform': platform, 'name': name, 'description': description, 'is_service': True,
-            'detail_url': reverse('service-detail', args=[platform.lower()]), 'price_text': None}
+            'detail_url': reverse('service-detail', args=[platform.lower().replace(' ', '-')]),
+            'price_text': None, 'cover': 'products/' + cover}
 
 
 def display_price(product):
     product.price_text = f'{Decimal(product.sale_cents) / 100:.2f}'
     product.detail_url = reverse('product-detail', args=[product.pk])
+    product.cover = 'products/' + SERVICES[product.platform][2]
     return product
 
 
@@ -53,7 +57,7 @@ def detail(request, pk):
 
 @require_GET
 def service_detail(request, platform):
-    canonical = {'gpt': 'GPT', 'gemini': 'Gemini'}.get(platform)
+    canonical = SERVICE_SLUGS.get(platform)
     if canonical is None:
         raise Http404('商品类型不存在。')
     return render(request, 'product_detail.html', {'product': service_product(canonical)})
@@ -62,6 +66,6 @@ def service_detail(request, platform):
 @require_GET
 def manage(request):
     # The management shell exposes no product data. Its API requires a fresh admin login.
-    response = render(request, 'products_admin.html')
+    response = render(request, 'products_admin.html', {'platforms': CATALOG_PLATFORMS})
     response['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
     return response

@@ -273,7 +273,7 @@ def ops_products(request, data):
     fields = {key: text_field(data, key, maximum=maximum) for key, maximum in
               [('name', 80), ('platform', 40), ('description', 240), ('target_label', 40), ('target_help', 200)]}
     # Catalog-only services can be quoted manually without changing fulfillment platforms.
-    if fields['platform'] != 'Gemini':
+    if fields['platform'] not in CATALOG_PLATFORMS:
         fields['platform'] = normalize_platform(fields['platform'])
     if type(data.get('active')) is not bool:
         raise Problem('请明确设置上架状态。')

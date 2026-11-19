@@ -2461,6 +2461,24 @@
     "Апісанне тавару павінна мець не больш за 4000 знакаў.",
     "جزئیات محصول حداکثر ۴۰۰۰ نویسه است.",
     "Product details must be at most 4,000 characters."
+  ],
+  "Claude Code 服务": [
+    "Услуга Claude Code",
+    "Паслуга Claude Code",
+    "خدمات Claude Code",
+    "Claude Code service"
+  ],
+  "联系商家确认 Claude Code 方案、价格及办理方式。": [
+    "Уточните у продавца тариф, цену и условия Claude Code.",
+    "Удакладніце ў прадаўца тарыф, цану і ўмовы Claude Code.",
+    "طرح، قیمت و شیوه تهیه Claude Code را با فروشنده تأیید کنید.",
+    "Contact the seller to confirm the Claude Code plan, price and fulfillment."
+  ],
+  "配置商品方案、人民币售价和上架状态。": [
+    "Настройте тарифы, цены в юанях и публикацию.",
+    "Наладзьце тарыфы, цэны ў юанях і публікацыю.",
+    "طرح‌ها، قیمت به یوان و وضعیت انتشار را تنظیم کنید.",
+    "Configure plans, CNY prices and publication status."
   ]
 };
  const key='agentrecharge-language';

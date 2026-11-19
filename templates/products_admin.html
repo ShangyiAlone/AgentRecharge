@@ -11,7 +11,7 @@
 <div class="admin-shell has-sidebar">
 {% include 'admin_nav.html' with admin_section='products' %}
 <div class="admin-content">
-<div class="store-admin-heading"><div><h1 data-i18n="商品管理">商品管理</h1><p data-i18n="配置 GPT / Gemini 方案、人民币售价和上架状态。">配置 GPT / Gemini 方案、人民币售价和上架状态。</p></div><button class="button" id="add-product" hidden data-i18n="新增商品">新增商品</button></div>
+<div class="store-admin-heading"><div><h1 data-i18n="商品管理">商品管理</h1><p data-i18n="配置商品方案、人民币售价和上架状态。">配置商品方案、人民币售价和上架状态。</p></div><button class="button" id="add-product" hidden data-i18n="新增商品">新增商品</button></div>
 <p id="catalog-status" class="catalog-status" role="status"></p>
 <div id="catalog-error" class="catalog-error" role="alert"></div>
 <div id="catalog-login" class="store-empty" hidden><p data-i18n="请先在运营后台登录，再返回商品管理。">请先在运营后台登录，再返回商品管理。</p><a href="/admin" class="button" data-i18n="管理员登录">管理员登录</a></div>
@@ -19,7 +19,7 @@
 <dialog id="product-dialog" aria-labelledby="product-editor-title">
   <form id="product-editor" class="modal-body product-editor">
     <div class="modal-heading"><h2 id="product-editor-title" data-i18n="编辑商品">编辑商品</h2><button class="icon-button" id="close-editor" type="button" aria-label="关闭">×</button></div>
-    <label class="field"><span data-i18n="AI 类型">AI 类型</span><select name="platform"><option value="GPT">GPT</option><option value="Gemini">Gemini</option></select></label>
+    <label class="field"><span data-i18n="AI 类型">AI 类型</span><select name="platform">{% for platform in platforms %}<option value="{{ platform }}">{{ platform }}</option>{% endfor %}</select></label>
     <label class="field"><span data-i18n="商品名称">商品名称</span><input name="name" maxlength="80" required autocomplete="off"></label>
     <label class="field"><span data-i18n="商品说明">商品说明</span><textarea name="description" maxlength="240" required></textarea></label>
     <label class="field"><span data-i18n="商品详情">商品详情</span><textarea name="details" maxlength="4000" rows="6"></textarea></label>

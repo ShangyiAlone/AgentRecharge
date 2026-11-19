@@ -1,10 +1,11 @@
 {% extends 'store_base.html' %}
+{% load static %}
 {% block title %}{{ product.name }} · AgentRecharge{% endblock %}
 {% block title_attributes %}{% endblock %}
 {% block content %}
 <a class="store-back" href="{% url 'home' %}" data-i18n="← 返回商品列表">← 返回商品列表</a>
 <div class="product-detail">
-  <div class="product-art product-art-large {% if product.platform == 'Gemini' %}gemini-art{% endif %}" aria-hidden="true"><span>{% if product.platform == 'Gemini' %}✦{% else %}G{% endif %}</span><small>{{ product.platform }}</small></div>
+  <div class="product-art product-art-large"><img src="{% static product.cover %}" alt=""></div>
   <section class="product-summary">
     <p class="section-label">{{ product.platform }}</p>
     <h1 {% if product.is_service %}data-i18n="{{ product.name }}"{% endif %}>{{ product.name }}</h1>

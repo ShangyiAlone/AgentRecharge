@@ -1,4 +1,5 @@
 {% extends 'store_base.html' %}
+{% load static %}
 {% block title %}AI 商品 · AgentRecharge{% endblock %}
 {% block content %}
 <section class="store-intro">
@@ -10,17 +11,17 @@
   <aside class="store-categories" aria-label="AI">
     <p class="section-label" data-i18n="AI 类型">AI 类型</p>
     <a class="{% if selected == 'all' %}category-current{% else %}category-link{% endif %}" href="/products" {% if selected == 'all' %}aria-current="page"{% endif %} data-i18n="全部商品">全部商品</a>
-    {% for platform in platforms %}<a class="{% if selected == platform %}category-current{% else %}category-link{% endif %}" href="/products?type={{ platform }}" {% if selected == platform %}aria-current="page"{% endif %}>{{ platform }}</a>{% endfor %}
+    {% for platform in platforms %}<a class="{% if selected == platform %}category-current{% else %}category-link{% endif %}" href="/products?type={{ platform|urlencode }}" {% if selected == platform %}aria-current="page"{% endif %}>{{ platform }}</a>{% endfor %}
     <a class="store-redeem-link" href="{% url 'redeem' %}" data-i18n="已有卡密，前往兑换 →">已有卡密，前往兑换 →</a>
   </aside>
   <div class="store-results">
     {% for group in groups %}
-    <section class="store-group" aria-labelledby="category-{{ group.platform }}">
-    <div class="store-section-heading"><h2 id="category-{{ group.platform }}">{{ group.platform }}</h2><span data-i18n="联系商家确认方案">联系商家确认方案</span></div>
+    <section class="store-group" aria-labelledby="category-{{ group.platform|slugify }}">
+    <div class="store-section-heading"><h2 id="category-{{ group.platform|slugify }}">{{ group.platform }}</h2><span data-i18n="联系商家确认方案">联系商家确认方案</span></div>
     <div class="product-grid">
       {% for product in group.products %}
       <article class="product-card">
-        <div class="product-art {% if product.platform == 'Gemini' %}gemini-art{% endif %}" aria-hidden="true"><span>{% if product.platform == 'Gemini' %}✦{% else %}G{% endif %}</span><small>{{ product.platform }}</small></div>
+        <div class="product-art"><img src="{% static product.cover %}" alt="" loading="lazy"></div>
         <div class="product-card-body">
           <h3><a href="{{ product.detail_url }}" {% if product.is_service %}data-i18n="{{ product.name }}"{% endif %}>{{ product.name }}</a></h3>
           <p class="product-description" {% if product.is_service %}data-i18n="{{ product.description }}"{% endif %}>{{ product.description }}</p>

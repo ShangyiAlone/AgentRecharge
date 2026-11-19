@@ -118,6 +118,22 @@ class CatalogTests(TestCase):
         self.assertEqual(self.client.get('/products/services/unknown').status_code, 404)
         self.assertEqual(self.client.get('/products', {'type': 'unknown'}).status_code, 404)
 
+    def test_platform_covers_and_claude_code_catalog(self):
+        home = self.client.get('/')
+        for asset in ('chatgpt.webp', 'gemini.png', 'claude.webp'):
+            self.assertContains(home, f'/static/products/{asset}')
+        detail = self.client.get('/products/services/claude-code')
+        self.assertContains(detail, '/static/products/claude.webp')
+        self.assertContains(detail, 'id="product-contacts"')
+        admin = self.operator_client()
+        response = self.save_product(admin, id=None, platform='Claude Code', name='Claude Code 测试方案')
+        self.assertEqual(response.status_code, 200)
+        product_id = response.json()['product']['id']
+        listing = self.client.get('/products', {'type': 'Claude Code'})
+        self.assertContains(listing, 'Claude Code 测试方案')
+        self.assertNotContains(listing, self.claude.name)
+        self.assertContains(self.client.get(f'/products/{product_id}'), '/static/products/claude.webp')
+
     def test_admin_can_publish_and_price_a_gemini_plan(self):
         admin = self.operator_client()
         response = self.save_product(admin, id=None, platform='Gemini', name='Gemini 测试方案', sale_cents=18888)
