@@ -1,7 +1,8 @@
 import time
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
-from django.db.models import Sum
+from django.db.models import Count, Q, Sum
+from django.db.models.functions import Length
 from django.middleware.csrf import get_token
 from django.shortcuts import render
 from django.utils import timezone
@@ -111,16 +112,23 @@ def reset(request, data):
 def dashboard(request, data):
     orders = RedemptionOrder.objects.select_related('card', 'assigned_to').order_by('-created_at')
     selected = request.GET.get('status', '')
-    if selected in ['queued', 'processing', 'succeeded', 'refund_pending', 'refunded']:
+    if selected in dict(RedemptionOrder.STATUS_CHOICES):
         orders = orders.filter(status=selected)
-    sums = RedemptionOrder.objects.filter(status='succeeded').aggregate(sales=Sum('card__face_cents'), costs=Sum('cost_cents'))
+    recorded = Q(cost_cents__gt=0, receipt_length__gte=6)
+    sums = (RedemptionOrder.objects.filter(status='succeeded')
+            .annotate(receipt_length=Length('payment_reference'))
+            .aggregate(sales=Sum('card__face_cents', filter=recorded, default=0),
+                       costs=Sum('cost_cents', filter=recorded, default=0),
+                       completed=Count('pk'), recorded=Count('pk', filter=recorded)))
     return {'orders': page_json(orders, request.GET.get('page', 1), lambda o: service.order_json(o, True)),
             'cards': page_json(RedeemCard.objects.order_by('-created_at'), request.GET.get('cards_page', 1), service.card_json),
             'agent_connected': service.active_agents(request.user).exists(),
             'stats': {'queued': RedemptionOrder.objects.filter(status='queued').count(),
                       'processing': RedemptionOrder.objects.filter(status='processing').count(),
                       'unused_cards': RedeemCard.objects.filter(status='active', expires_at__gt=timezone.now()).count(),
-                      'profit_cents': (sums['sales'] or 0)-(sums['costs'] or 0)}}
+                      'sales_cents': sums['sales'], 'cost_cents': sums['costs'],
+                      'profit_cents': sums['sales'] - sums['costs'],
+                      'unrecorded': sums['completed'] - sums['recorded']}}
 
 @endpoint(['POST'], staff=True)
 def generate(request, data):
@@ -149,9 +157,9 @@ def transition(request, data, pk):
     return {'order': service.order_json(service.change_order(request.user, pk, data), True)}
 
 @endpoint(['POST'], staff=True)
-def batch_transition(request, data):
-    throttle('order_batch', str(request.user.pk), 20, 60)
-    return service.change_orders(request.user, data)
+def batch_close(request, data):
+    throttle('order_batch_close', str(request.user.pk), 20, 60)
+    return service.close_orders(request.user, data)
 
 @endpoint(['POST'], staff=True)
 def launch(request, data, pk):

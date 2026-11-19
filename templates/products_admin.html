@@ -4,9 +4,13 @@
 {% block title_attributes %}data-i18n="商品管理 · AgentRecharge"{% endblock %}
 {% block metadata %}<meta name="robots" content="noindex,nofollow,noarchive">{% endblock %}
 {% block body_attributes %}class="store-page store-admin"{% endblock %}
-{% block navigation %}<a href="/admin" data-i18n="充值工作台">充值工作台</a><a href="/products" data-i18n="浏览商品">浏览商品</a>{% endblock %}
+{% block navigation %}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'admin.css' %}">{% endblock %}
 {% block scripts %}<script src="{% static 'products-admin.js' %}" defer></script>{% endblock %}
 {% block content %}
+<div class="admin-shell has-sidebar">
+{% include 'admin_nav.html' with admin_section='products' %}
+<div class="admin-content">
 <div class="store-admin-heading"><div><h1 data-i18n="商品管理">商品管理</h1><p data-i18n="配置 GPT / Gemini 方案、人民币售价和上架状态。">配置 GPT / Gemini 方案、人民币售价和上架状态。</p></div><button class="button" id="add-product" hidden data-i18n="新增商品">新增商品</button></div>
 <p id="catalog-status" class="catalog-status" role="status"></p>
 <div id="catalog-error" class="catalog-error" role="alert"></div>
@@ -25,4 +29,6 @@
     <div class="editor-buttons"><button class="button" id="save-product" type="submit" data-i18n="保存商品">保存商品</button><button class="button secondary" id="cancel-editor" type="button" data-i18n="取消">取消</button></div>
   </form>
 </dialog>
+</div>
+</div>
 {% endblock %}

@@ -1,10 +1,19 @@
 """Optional UI regression: .venv/bin/python tests/browser_i18n.py (synthetic data only)."""
 import json
+import os
 import re
+import sys
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import django
+from django.template.loader import render_to_string
 from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
+django.setup()
 BASE = 'http://localhost:8766'
 LANGUAGES = ('zh-CN', 'ru', 'be', 'fa', 'en')
 LOCALES = ('zh-CN', 'ru-RU', 'be-BY', 'fa-IR', 'en-US')
@@ -20,14 +29,15 @@ def fixture_page(browser, language, locale, admin=False):
     data = {'logged_in': False, 'receipt': False, 'bad_code': False, 'bad_login': False, 'errors': [], 'requests': []}
     card = {'id': 'synthetic-card', 'plan': RAW_PLAN, 'face_cents': 9900, 'hint': 'ABC123', 'status': 'active', 'expires_at': '2099-01-01T00:00:00Z'}
     order = {'id': '11111111-1111-4111-8111-111111111111', 'plan': RAW_PLAN, 'status': 'processing' if admin else 'queued', 'email': 'friend@example.test', 'face_cents': 9900, 'plan_type': 'free', 'assigned_to': 'operator', 'created_at': '2026-11-18T02:00:00+08:00', 'credential_expires_at': '2099-01-01T00:00:00Z', 'credential_available': True, 'login_mode': 'cookie', 'identity_verified': False, 'browser_status': '', 'version': 1, 'note': ''}
+    data['orders'] = [order]
     account = {'email': 'friend@example.test', 'account_id': 'synthetic-account', 'plan_type': 'free', 'login_mode': 'cookie'}
 
     def route_request(route):
-        path = route.request.url.split(BASE)[-1].split('?')[0]
-        if path in ('/', '/admin'):
-            template = (ROOT / 'templates' / ('admin.html' if path == '/admin' else 'index.html')).read_text().replace('{% load static %}', '')
-            template = re.sub(r"\{% static '([^']+)' %\}", r'/static/\1', template)
-            return route.fulfill(body=template, content_type='text/html')
+        url = urlsplit(route.request.url)
+        path = url.path
+        templates = {'/': 'index.html', '/admin': 'admin.html', '/admin/products': 'products_admin.html'}
+        if path in templates:
+            return route.fulfill(body=render_to_string(templates[path]), content_type='text/html')
         if path.startswith('/static/'):
             return route.fulfill(path=str(ROOT / path.lstrip('/')),
                                  content_type='text/javascript' if path.endswith('.js') else 'text/css' if path.endswith('.css') else 'image/svg+xml')
@@ -50,18 +60,34 @@ def fixture_page(browser, language, locale, admin=False):
             assert payload['totp'] == '123456'
             data['logged_in'] = True
             result = {'operator': {'username': 'operator', 'mfa_fresh': True}}
-        elif path == '/api/ops/dashboard': result = {'orders': {'items': [order], 'pages': 1, 'page': 1}, 'cards': {'items': [card], 'pages': 1, 'page': 1}, 'agent_connected': True, 'stats': {'queued': 1, 'processing': 0, 'unused_cards': 1, 'profit_cents': 1234}}
+        elif path == '/api/ops/dashboard':
+            selected = parse_qs(url.query).get('status', [''])[0]
+            items = [item for item in data['orders'] if not selected or item['status'] == selected]
+            result = {'orders': {'items': items, 'pages': 1, 'page': 1}, 'cards': {'items': [card], 'pages': 1, 'page': 1},
+                      'agent_connected': True, 'stats': {'queued': 1, 'processing': 0, 'unused_cards': 1,
+                      'sales_cents': 9900, 'cost_cents': 8666, 'profit_cents': 1234, 'unrecorded': 1}}
         elif path == '/api/ops/cards/generate':
             assert payload['face_cents'] == 1234
             result = {'card': card, 'code': 'AR-' + 'F' * 40}
+        elif path == '/api/ops/products': result = {'items': []}
         elif path.endswith('/address'):
             if data.get('bad_address'):
                 return route.fulfill(status=502, json={'error': '地址暂时获取失败，请稍后重试。'})
             result = {'address': {'street': '123 Example St', 'city': 'Columbus', 'state': 'OH', 'state_full': 'Ohio', 'postal_code': '43215'}}
         elif path.endswith('/transition'):
-            assert payload['cost_cents'] == 1234
-            order.update(status='succeeded', cost_cents=1234, payment_reference='synthetic-receipt')
+            expected_cost = 1250 if payload['action'] == 'set_cost' else 1234
+            assert payload['cost_cents'] == expected_cost and payload['version'] == order['version']
+            order.update(status='succeeded', cost_cents=expected_cost, payment_reference='synthetic-receipt',
+                         profit_cents=9900 - expected_cost, version=order['version'] + 1)
             result = {'order': order}
+        elif path == '/api/ops/orders/batch-close':
+            assert payload['confirmed'] is True and len(payload['orders']) == 2
+            assert all(item['version'] == 1 for item in payload['orders'])
+            selected = {item['id'] for item in payload['orders']}
+            for item in data['orders']:
+                if item['id'] in selected:
+                    item.update(status='closed', credential_available=False)
+            result = {'closed': 2, 'failed': 0, 'results': [{'id': item['id'], 'ok': True} for item in payload['orders']]}
         elif path == '/api/ops/orders/' + order['id']: result = {'order': order}
         else: raise AssertionError(path)
         return route.fulfill(json=result)
@@ -131,10 +157,10 @@ with sync_playwright() as p:
         page.locator('#language-select').select_option(language)
         page.locator('#submit-session').click()
         page.locator('[data-action=refresh-result]').wait_for()
-        for status in ('processing', 'succeeded', 'refund_pending', 'refunded'):
+        for status in ('processing', 'succeeded', 'refund_pending', 'refunded', 'closed'):
             order['status'] = status
             page.locator('[data-action=refresh-result]').click()
-            expected = page.evaluate('(status)=>I18N.t(({processing:"处理中",succeeded:"充值完成",refund_pending:"待退款",refunded:"已退款"})[status])', status)
+            expected = page.evaluate('(status)=>I18N.t(({processing:"处理中",succeeded:"充值完成",refund_pending:"待退款",refunded:"已退款",closed:"已关闭"})[status])', status)
             expect(page.locator('.wizard-content h2')).to_have_text(expected)
             no_chinese(page, '#app', language)
         order['note'] = RAW_NOTE
@@ -161,6 +187,13 @@ with sync_playwright() as p:
         page.locator('#admin-login [type=submit]').click()
         page.locator('[data-action=order]').wait_for()
         no_chinese(page, '#app', language)
+        page.locator('#admin-nav [data-section=overview]').click()
+        expect(page.locator('#admin-nav [data-section=overview]')).to_have_attribute('aria-current', 'page')
+        expect(page.locator('.profit-metric strong')).to_contain_text('12' if language != 'fa' else '۱۲')
+        no_chinese(page, '#admin-shell', language)
+        if language == 'zh-CN':
+            page.screenshot(path='/tmp/agentrecharge-admin-overview.png', full_page=True)
+        page.locator('#admin-nav [data-section=cards]').click()
         page.locator('[data-action=generate]').click()
         expect(page.locator('#language-select')).to_be_disabled()
         no_chinese(page, '#modal', language)
@@ -172,6 +205,7 @@ with sync_playwright() as p:
         page.locator('[data-action=close]').last.click()
         expect(page.locator('#language-select')).to_be_enabled()
         data['bad_address'] = True
+        page.locator('#admin-nav [data-section=orders]').click()
         page.locator('[data-action=order]').click()
         page.locator('[data-action=retry-address]').wait_for()
         page.locator('#language-select').select_option(next_language)
@@ -182,12 +216,12 @@ with sync_playwright() as p:
         page.locator('[data-action=retry-address]').click()
         page.locator('[data-action=copy-address]').wait_for()
         no_chinese(page, '#app', language)
-        assert page.locator('pre').filter(has_text=COMMAND).inner_text() == COMMAND
         for width in (1280, 390):
             page.set_viewport_size({'width': width, 'height': 1000})
             layout(page)
             page.screenshot(path=f'/tmp/agentrecharge-admin-i18n-{language}-{width}.png', full_page=True)
         page.locator('[data-action=assistant-help]').click()
+        assert page.locator('#modal pre').filter(has_text=COMMAND).inner_text() == COMMAND
         no_chinese(page, '#modal', language)
         page.locator('#modal [data-action=close]').click()
         page.locator('[data-op=complete]').click()
@@ -198,6 +232,29 @@ with sync_playwright() as p:
         page.locator('#transition-form [type=submit]').click()
         page.locator('#modal').wait_for(state='hidden')
         no_chinese(page, '#app', language)
+        page.locator('[data-op=set_cost]').click()
+        page.locator('[name=cost]').fill('12.50')
+        page.locator('[name=confirmed]').check()
+        page.locator('#transition-form [type=submit]').click()
+        page.locator('#modal').wait_for(state='hidden')
+        for number in (2, 3):
+            data['orders'].append(order | {'id': f'{number:08}-1111-4111-8111-111111111111', 'status': 'queued', 'version': 1})
+        page.locator('[data-action=back-orders]').click()
+        page.locator('#select-page-orders').check()
+        expect(page.locator('#selected-orders-count')).to_have_text('2')
+        page.locator('[data-action=batch-close]').click()
+        no_chinese(page, '#modal', language)
+        page.locator('#batch-close-form [name=confirmed]').check()
+        page.locator('#batch-close-form button[type=submit]').click()
+        page.locator('#modal').wait_for(state='hidden')
+        page.locator('#status-filter').select_option('closed')
+        expect(page.locator('tbody tr')).to_have_count(2)
+        expect(page.locator('[data-order-id]')).to_have_count(0)
+        page.locator('#admin-nav [data-section=products]').click()
+        expect(page.locator('#admin-nav [data-section=products]')).to_have_attribute('aria-current', 'page')
+        expect(page.locator('#catalog-table')).to_be_visible()
+        no_chinese(page, '.admin-shell', language)
+        layout(page)
         assert not data['errors'], data['errors']
         context.close()
         print('UI passed:', language, 'public/admin, errors, form preservation, numbers, modal protection, mobile/desktop')

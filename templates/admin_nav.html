@@ -1,0 +1,6 @@
+<nav class="admin-sidebar" id="admin-nav" aria-label="运营后台" {% if not admin_section %}hidden{% endif %}>
+  <a href="/admin?section=overview" data-section="overview" data-i18n="概览">概览</a>
+  <a href="/admin?section=orders" data-section="orders" data-i18n="充值订单">充值订单</a>
+  <a href="/admin?section=cards" data-section="cards" data-i18n="卡密管理">卡密管理</a>
+  <a href="/admin/products" data-section="products" data-i18n="商品管理" {% if admin_section == 'products' %}aria-current="page"{% endif %}>商品管理</a>
+</nav>

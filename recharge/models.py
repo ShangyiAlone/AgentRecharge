@@ -143,6 +143,8 @@ class RedeemCard(models.Model):
 
 
 class RedemptionOrder(models.Model):
+    STATUS_CHOICES = [*Order.State.choices, ('closed', '已关闭')]
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     card = models.OneToOneField(RedeemCard, on_delete=models.PROTECT)
     request_key = models.UUIDField(unique=True)
@@ -152,7 +154,7 @@ class RedemptionOrder(models.Model):
     credential_expires_at = models.DateTimeField()
     login_mode = models.CharField(max_length=16, choices=[('cookie', '可尝试恢复'), ('access_token', '仅账户资料')])
     plan_type = models.CharField(max_length=40, blank=True)
-    status = models.CharField(max_length=20, default='queued', choices=Order.State.choices)
+    status = models.CharField(max_length=20, default='queued', choices=STATUS_CHOICES)
     assigned_to = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT)
     version = models.PositiveIntegerField(default=0)
     browser_status = models.CharField(max_length=20, blank=True)
@@ -167,7 +169,7 @@ class RedemptionOrder(models.Model):
     class Meta:
         indexes = [models.Index(fields=['status', '-created_at'])]
         constraints = [
-            models.CheckConstraint(condition=Q(status__in=Order.State.values), name='redemption_valid_state'),
+            models.CheckConstraint(condition=Q(status__in=[*Order.State.values, 'closed']), name='redemption_valid_state'),
             models.CheckConstraint(condition=~Q(status='succeeded') | Q(cost_cents__isnull=False), name='redemption_paid_has_cost'),
         ]
 

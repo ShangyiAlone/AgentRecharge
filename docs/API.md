@@ -31,9 +31,10 @@ JSON 需包含 `user.email`、UUID `account.id`、有效格式 `accessToken`、�
 | `/api/ops/orders/{id}` | GET：完整账户邮箱及处理信息，不返回令牌 |
 | `/api/ops/orders/{id}/address` | GET：获取 Ohio 地址，仅返回街道、城市、州及邮编；来源暂不可用时返回 502，可重试 |
 | `/api/ops/orders/{id}/transition` | POST：`action`、整数 `version`、`confirmed:true` 与相应流水/金额/原因 |
+| `/api/ops/orders/batch-close` | POST：`orders:[{id,version},…]`、`confirmed:true`，最多 200 单。返回 `closed`、`failed` 及逐单 `results` |
 | `/api/ops/orders/{id}/launch` | POST：`version`、UUID `request_key`；需有会话 Cookie、有效资料和同账号在线助手 |
 
-订单 `queued → processing → succeeded`；queued/processing 可转 `refund_pending → refunded`。`start` 接单，`complete` 需正整数分 `cost_cents`、真实唯一支付 `reference`，`refund` 需用户可见 `note`，`confirm_refund` 需真实唯一退款 `reference`。每次版本加一，过期版本拒绝；已接手订单仅所属管理员能继续变更。站外实际支付没有自动化。
+订单从 `queued` 接手后进入 `processing`。未完成的订单可关闭为 `closed`，也可以进入 `refund_pending` 并在确认退款后转为 `refunded`。`complete` 需正整数分 `cost_cents` 和真实唯一支付 `reference`。`set_cost` 用于修正已完成订单的成本，缺少有效支付流水时需一并补录。`refund` 需用户可见 `note`，`confirm_refund` 需真实唯一退款 `reference`。每次变更检查并更新版本，已接手订单仅所属管理员能继续变更。批量关闭逐单校验版本和状态，保留记录并清理会话。
 
 ## 本地浏览器助手
 

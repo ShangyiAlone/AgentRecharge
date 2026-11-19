@@ -257,58 +257,69 @@ class GuestTests(TestCase):
         svc.change_order(self.operator,order.pk,{'action':'confirm_refund','version':1,'confirmed':True,'reference':'refund-test-reference'})
         order.refresh_from_db();self.assertEqual(order.status,'refunded')
 
-    def test_complete_without_reference_or_cost_defaults_to_zero(self):
-        order,_=self.create_order()
-        svc.change_order(self.operator,order.pk,{'action':'start','version':0,'confirmed':True})
-        order=svc.change_order(self.operator,order.pk,{'action':'complete','version':1,'confirmed':True})
-        self.assertEqual(order.status,'succeeded')
-        self.assertIsNone(order.payment_reference)
-        self.assertEqual(order.cost_cents,0)
+    def test_batch_close_retains_orders_and_rejects_stale_paid_and_assigned_orders(self):
+        processing, _ = self.create_order()
+        stale, _ = self.create_order()
+        assigned, _ = self.create_order()
+        paid, _ = self.create_order()
+        queued, _ = self.create_order()
+        c = self.ops_client()
+        agent = self.pair(c)
+        self.assertEqual(self.post(f'ops/orders/{processing.pk}/launch', self.launch_payload(processing), c).status_code, 200)
+        job = self.post('ops/browser/claim', {'agent_id': agent}, c).json()['job']
+        svc.change_order(self.operator, stale.pk, {'action': 'start', 'version': 0, 'confirmed': True})
+        svc.change_order(self.other, assigned.pk, {'action': 'start', 'version': 0, 'confirmed': True})
+        svc.change_order(self.operator, paid.pk, {'action': 'start', 'version': 0, 'confirmed': True})
+        paid = svc.change_order(self.operator, paid.pk, {'action': 'complete', 'version': 1, 'confirmed': True,
+                                                         'cost_cents': 8000, 'reference': 'synthetic-paid'})
+        selected = [{'id': str(order.pk), 'version': version} for order, version in (
+            (processing, 1), (stale, 0), (assigned, 1), (paid, paid.version), (queued, 0))]
+        payload = {'orders': selected, 'confirmed': True}
 
-    def test_refund_note_and_refund_reference_are_optional(self):
-        order,_=self.create_order()
-        order=svc.change_order(self.operator,order.pk,{'action':'refund','version':0,'confirmed':True})
-        self.assertEqual(order.status,'refund_pending');self.assertEqual(order.note,'')
-        order=svc.change_order(self.operator,order.pk,{'action':'confirm_refund','version':1,'confirmed':True})
-        self.assertEqual(order.status,'refunded');self.assertIsNone(order.refund_reference)
+        self.assertEqual(self.post('ops/orders/batch-close', payload).status_code, 401)
+        self.assertEqual(self.post('ops/orders/batch-close', payload | {'confirmed': False}, c).status_code, 400)
+        response = self.post('ops/orders/batch-close', payload, c)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual((response.json()['closed'], response.json()['failed']), (2, 3))
+        for order, expected in ((processing, 'closed'), (stale, 'processing'), (assigned, 'processing'),
+                                (paid, 'succeeded'), (queued, 'closed')):
+            order.refresh_from_db()
+            self.assertEqual(order.status, expected)
+        self.assertEqual(processing.session_encrypted, '')
+        self.assertEqual(queued.session_encrypted, '')
+        self.assertEqual(queued.card.status, 'redeemed')
+        self.assertEqual(self.client.get('/api/redemption/state').json()['order']['status'], 'closed')
+        self.assertEqual(self.post('ops/browser/report', {'agent_id': agent, 'launch_id': job['id'],
+                                                          'status': 'opened'}, c).status_code, 409)
+        listing = c.get('/api/ops/dashboard?status=closed').json()
+        self.assertEqual({item['id'] for item in listing['orders']['items']},
+                         {str(processing.pk), str(queued.pk)})
+        self.assertEqual(listing['stats']['profit_cents'], 1900)
 
-    def test_batch_transition_collects_per_order_failures(self):
-        processing,_=self.create_order()
-        svc.change_order(self.operator,processing.pk,{'action':'start','version':0,'confirmed':True})
-        queued,_=self.create_order()
-        claimed,_=self.create_order()
-        svc.change_order(self.other,claimed.pk,{'action':'start','version':0,'confirmed':True})
-        result=svc.change_orders(self.operator,{'action':'complete','confirmed':True,
-                                                'ids':[str(processing.pk),str(queued.pk),str(claimed.pk)]})
-        self.assertEqual(result['succeeded'],1);self.assertEqual(result['failed'],2)
-        by_id={r['id']:r for r in result['results']}
-        self.assertTrue(by_id[str(processing.pk)]['ok'])
-        self.assertIn('不允许此状态变更',by_id[str(queued.pk)]['error'])
-        self.assertIn('其他管理员',by_id[str(claimed.pk)]['error'])
-        processing.refresh_from_db();queued.refresh_from_db();claimed.refresh_from_db()
-        self.assertEqual(processing.status,'succeeded')
-        self.assertEqual(queued.status,'queued')
-        self.assertEqual(claimed.status,'processing')
+    def test_operator_can_correct_completed_cost_and_record_legacy_payment(self):
+        order, _ = self.create_order()
+        legacy, _ = self.create_order()
+        c = self.ops_client()
+        svc.change_order(self.operator, order.pk, {'action': 'start', 'version': 0, 'confirmed': True})
+        transition = {'action': 'complete', 'version': 1, 'confirmed': True}
+        url = f'ops/orders/{order.pk}/transition'
+        self.assertEqual(self.post(url, transition, c).status_code, 400)
+        self.assertEqual(self.post(url, transition | {'cost_cents': 8000, 'reference': 'synthetic-receipt'}, c).status_code, 200)
+        RedemptionOrder.objects.filter(pk=legacy.pk).update(status='succeeded', cost_cents=0, session_encrypted='')
+        self.assertEqual(c.get('/api/ops/dashboard').json()['stats']['unrecorded'], 1)
 
-    def test_batch_transition_validates_and_reports_missing_orders(self):
-        result=svc.change_orders(self.operator,{'action':'start','confirmed':True,
-                                                'ids':[str(uuid.uuid4()),'not-a-uuid']})
-        self.assertEqual(result['succeeded'],0);self.assertEqual(result['failed'],2)
-        self.assertTrue(all('订单不存在' in r['error'] for r in result['results']))
-        order,_=self.create_order()
-        with self.assertRaises(Problem):svc.change_orders(self.operator,{'action':'delete','ids':[str(order.pk)],'confirmed':True})
-        with self.assertRaises(Problem):svc.change_orders(self.operator,{'action':'start','ids':[],'confirmed':True})
-        with self.assertRaises(Problem):svc.change_orders(self.operator,{'action':'start','ids':[str(order.pk)]})
-        with self.assertRaises(Problem):svc.change_orders(self.operator,{'action':'start','ids':[str(order.pk)]*201,'confirmed':True})
-
-    def test_batch_transition_endpoint_requires_staff(self):
-        order,_=self.create_order();c=self.ops_client()
-        payload={'action':'start','ids':[str(order.pk)],'confirmed':True}
-        self.assertEqual(self.post('ops/orders/batch-transition',payload).status_code,401)
-        response=self.post('ops/orders/batch-transition',payload,c)
-        self.assertEqual(response.status_code,200,response.content)
-        self.assertEqual(response.json()['succeeded'],1)
-        order.refresh_from_db();self.assertEqual(order.status,'processing')
+        edit = {'action': 'set_cost', 'version': 2, 'confirmed': True, 'cost_cents': 10500}
+        corrected = self.post(url, edit, c).json()['order']
+        self.assertEqual(corrected['profit_cents'], -600)
+        self.assertEqual(corrected['payment_reference'], 'synthetic-receipt')
+        self.assertEqual(self.post(url, edit, c).status_code, 409)
+        legacy_url = f'ops/orders/{legacy.pk}/transition'
+        missing_receipt = edit | {'version': 0, 'cost_cents': 5000}
+        self.assertEqual(self.post(legacy_url, missing_receipt, c).status_code, 400)
+        self.assertEqual(self.post(legacy_url, missing_receipt | {'reference': 'synthetic-legacy'}, c).status_code, 200)
+        stats = c.get('/api/ops/dashboard').json()['stats']
+        self.assertEqual((stats['sales_cents'], stats['cost_cents'], stats['profit_cents'], stats['unrecorded']),
+                         (19800, 15500, 4300, 0))
 
     def test_cleanup_wipes_expired_unfinished_credentials(self):
         order,_=self.create_order()

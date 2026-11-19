@@ -20,7 +20,7 @@ urlpatterns = [
     path('api/ops/orders/<uuid:pk>', views.detail),
     path('api/ops/orders/<uuid:pk>/address', views.order_address),
     path('api/ops/orders/<uuid:pk>/transition', views.transition),
-    path('api/ops/orders/batch-transition', views.batch_transition),
+    path('api/ops/orders/batch-close', views.batch_close),
     path('api/ops/orders/<uuid:pk>/launch', views.launch),
     path('api/ops/browser/register', views.agent_register),
     path('api/ops/browser/heartbeat', views.agent_heartbeat),

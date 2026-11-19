@@ -70,9 +70,6 @@ def verify_totp(user, code):
 
 def text_field(data, key, minimum=1, maximum=120):
     value = data.get(key)
-    # A minimum of zero or below marks the field as optional: a missing key is an empty string.
-    if value is None and minimum <= 0:
-        return ''
     if not isinstance(value, str) or not minimum <= len(value.strip()) <= maximum:
         raise Problem(f'{key} 格式或长度不正确。')
     value = value.strip()
