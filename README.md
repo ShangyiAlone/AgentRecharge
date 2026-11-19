@@ -75,7 +75,7 @@ uv pip install --python .venv/bin/python --require-hashes -r requirements-browse
 
 在新开的 Chrome 中，点击右上角头像手动登录自己的 Google 账号，在「设置 → 自动填充和密码 → 付款方式」配置付款资料，完成后关闭整个窗口。如选择同步，仅启用需要的付款资料，不同步客户订单的历史记录和标签页。Google 可能要求额外验证；本工具不代填 Google 密码或绕过验证，登录和自动填卡是否可用需在本机确认。
 
-日常接单时，助手启动同一资料目录的 Chrome，通过仅监听本机的随机调试端口连接，核对账户后以客户身份调用官方 checkout 接口创建 Stripe 支付单，并打开支付页（仅 accessToken 的订单直接建单，无需恢复网页登录；建单失败且有 Cookie 时回退为打开账单页）。这个阶段仍有程序控制，不能保证 Google 或支付平台不触发额外验证。
+日常接单时，助手启动同一资料目录的 Chrome，通过仅监听本机的随机调试端口连接，核对账户后优先在官方定价弹窗点击升级，由官方前端自行创建内嵌支付单并打开支付页（官方请求带 sentinel 反爬令牌，手工接口无法伪造）；官方按钮不可用时回退为以 Cookie 认证、逐字段对齐官方请求的接口建单，并打开账号内支付页；仅 accessToken 的订单直接用 Bearer 建单取 hosted 支付链接；建单失败且有 Cookie 时回退为打开账单页。账单国/币种默认按出口 IP 所在国推导（可用 `CHATGPT_BILLING_COUNTRY`、`CHATGPT_BILLING_CURRENCY`、`CHATGPT_CHECKOUT_PLAN` 覆盖），避免与代理出口脱节触发风控。这个阶段仍有程序控制，不能保证 Google 或支付平台不触发额外验证。
 
 之后每天启动：
 

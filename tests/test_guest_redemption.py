@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -364,25 +365,53 @@ class CompanionTests(TestCase):
         page.get_by_text.return_value.filter.return_value.count.return_value=0
         return browser,context,page
 
-    def test_browser_creates_checkout_and_opens_hosted_payment_page(self):
+    @staticmethod
+    def hide_upgrade_button(page):
+        """Make the official pricing modal unreachable so open_order falls back to the API."""
+        page.locator.return_value.first.is_visible.return_value=False
+        page.get_by_role.return_value.first.wait_for.side_effect=RuntimeError('no upgrade button')
+
+    def test_cookie_order_checks_out_through_official_ui(self):
         browser,context,page=self.mock_browser()
-        page.url='https://pay.openai.com/c/pay/cs_live_123'
-        checkout=self.checkout_result({'checkout_session_id':'cs_live_123','publishable_key':'pk_live_test',
-                                       'client_secret':'cs_live_123_secret_fid123'})
-        page.evaluate.side_effect=[{'email':'friend@example.com','account_id':'abc'}, checkout]
-        context.request.post.side_effect=RuntimeError('network unavailable')
+        page.url='https://chatgpt.com/checkout/openai_llc/oaics_ui'
+        identity={'email':'friend@example.com','account_id':'abc'}
+        page.evaluate.side_effect=[identity, identity]
         result,_=open_order(browser,self.synthetic_job())
         self.assertIs(result,context)
         self.assertEqual(context.add_cookies.call_args.args[0][0]['domain'],'.chatgpt.com')
-        self.assertEqual(page.goto.call_args_list[0].args[0],'https://chatgpt.com/robots.txt')
-        self.assertEqual(page.goto.call_args_list[-1].args[0],'https://pay.openai.com/c/pay/cs_live_123#fid123')
+        self.assertEqual([call.args[0] for call in page.goto.call_args_list],
+                         ['https://chatgpt.com/robots.txt', 'https://chatgpt.com/#pricing'])
+        # The official front-end created the session itself: only the two identity checks ran in-page.
+        self.assertEqual(page.evaluate.call_count,2)
+
+    def test_cookie_fallback_creates_custom_checkout_with_official_shape(self):
+        browser,context,page=self.mock_browser()
+        self.hide_upgrade_button(page)
+        page.url='https://chatgpt.com/checkout/openai_llc/oaics_x'
+        checkout=self.checkout_result({'tag':'custom_checkout_session','checkout_session_id':'oaics_x',
+                                       'processor_entity':'openai_llc'})
+        page.evaluate.side_effect=[{'email':'friend@example.com','account_id':'abc'}, checkout,
+                                   {'email':'friend@example.com','account_id':'abc'}]
+        with patch.dict(os.environ,{'CHATGPT_BILLING_COUNTRY':'US','CHATGPT_BILLING_CURRENCY':'USD'}):
+            result,_=open_order(browser,self.synthetic_job())
+        self.assertIs(result,context)
+        self.assertEqual(page.goto.call_args_list[-1].args[0],
+                         'https://chatgpt.com/checkout/openai_llc/oaics_x')
+        args=page.evaluate.call_args_list[1].args[1]
+        self.assertEqual(args['body']['checkout_ui_mode'],'custom')
+        self.assertEqual(args['body']['checkout_source'],'chatgpt_web_merged')
+        self.assertIn('purchase_attempt_id',args['body'])
+        self.assertNotIn('Authorization',args['headers'])
+        self.assertEqual(args['headers']['chatgpt-account-id'],'abc')
+        self.assertEqual(page.evaluate.call_count,3)
 
     def test_checkout_uses_complete_hosted_url_without_stripe_init(self):
         browser,context,page=self.mock_browser()
         page.url='https://pay.openai.com/c/pay/cs_live_9'
         checkout=self.checkout_result({'url':'https://pay.openai.com/c/pay/cs_live_9#fid=ok'})
         page.evaluate.side_effect=[{'accounts':['abc']}, checkout]
-        result,_=open_order(browser,self.synthetic_job(sessionToken=''))
+        with patch.dict(os.environ,{'CHATGPT_BILLING_COUNTRY':'US','CHATGPT_BILLING_CURRENCY':'USD'}):
+            result,_=open_order(browser,self.synthetic_job(sessionToken=''))
         self.assertIs(result,context)
         context.add_cookies.assert_not_called()
         self.assertEqual(page.goto.call_args_list[-1].args[0],'https://pay.openai.com/c/pay/cs_live_9#fid=ok')
@@ -390,10 +419,12 @@ class CompanionTests(TestCase):
 
     def test_checkout_failure_falls_back_to_billing_and_rechecks_identity(self):
         browser,context,page=self.mock_browser()
+        self.hide_upgrade_button(page)
         page.url='https://chatgpt.com/settings/billing'
         identity={'email':'friend@example.com','account_id':'abc'}
         page.evaluate.side_effect=[identity, self.checkout_result(None,status=400), identity]
-        result,_=open_order(browser,self.synthetic_job())
+        with patch.dict(os.environ,{'CHATGPT_BILLING_COUNTRY':'US','CHATGPT_BILLING_CURRENCY':'USD'}):
+            result,_=open_order(browser,self.synthetic_job())
         self.assertIs(result,context)
         self.assertEqual(page.goto.call_args_list[-1].args[0],
                          'https://chatgpt.com/settings/billing?source=chatgpt_web_merged#pricing')
@@ -428,10 +459,11 @@ class CompanionTests(TestCase):
         checkout=self.checkout_result({'url':'https://pay.openai.com/c/pay/cs_live_5#fid=abc',
                                        'checkout_session_id':'cs_live_5','publishable_key':'pk_live_x',
                                        'client_secret':'cs_live_5_secret_abc'})
-        page.evaluate.side_effect=[{'email':'friend@example.com','account_id':'abc'}, checkout,
+        page.evaluate.side_effect=[{'accounts':['abc']}, checkout,
                                    {'stripe_global':False,'stripe_frames':0,'card_fields':2}]
-        with patch('builtins.print') as logs:
-            open_order(browser,self.synthetic_job(),diagnose_session=True)
+        with patch('builtins.print') as logs, \
+                patch.dict(os.environ,{'CHATGPT_BILLING_COUNTRY':'US','CHATGPT_BILLING_CURRENCY':'USD'}):
+            open_order(browser,self.synthetic_job(sessionToken=''),diagnose_session=True)
         text='\n'.join(entry.args[0] for entry in logs.call_args_list)
         self.assertIn('checkout_session_id',text)
         self.assertIn('cs_live_5#fid=abc',text)

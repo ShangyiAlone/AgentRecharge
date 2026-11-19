@@ -19,6 +19,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
+import uuid
 from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
@@ -51,6 +52,29 @@ STRIPE_API_VERSION = '2025-03-31.basil; checkout_server_update_beta=v1; checkout
 # OpenAI 网页内置的公开 Stripe publishable key，仅在 checkout 响应未携带时兜底。
 STRIPE_PUBLISHABLE_KEY_FALLBACK = ('pk_live_51HOrSwC6h1nxGoI3lTAgRjYVrz4dU3fVOabyCcKR3pbEJguCVAlq'
                                    'CxdxCUvoRh1XWwRacViovU3kLKvpkjh7IqkW00iXQsjo3n')
+# 官方网页前端建单的原生特征（真实 HAR 实测）：Cookie 认证（从不带 Bearer）、请求必须携带
+# 官方 sentinel SDK 生成的反爬令牌（flow=chatgpt_checkout，含 proofofwork，手工请求无法伪造）、
+# custom 内嵌模式（支付表单直接渲染在 chatgpt.com 页内）、账单国取出口 IP 所在国。
+# 因此首选让官方界面自行建单；接口建单仅作回退，并尽量逐字段对齐官方请求。
+CHECKOUT_SOURCE = 'chatgpt_web_merged'
+CHECKOUT_ENTRY_POINT = 'all_plans_pricing_modal'
+PRICING_MODAL_URL = 'https://chatgpt.com/#pricing'
+CHECKOUT_WRAPPER_BASE = 'https://chatgpt.com/checkout/'
+# 官方客户端按出口 IP 所在国选择账单国/币种；这里用 Cloudflare trace 读取所在国并映射常见币种，
+# 避免硬编码 US/USD 与实际出口 IP 脱节（正是典型的风控不一致信号）。
+IP_COUNTRY_CURRENCY = {
+    'AU': 'AUD', 'BR': 'BRL', 'CA': 'CAD', 'CH': 'CHF', 'DE': 'EUR', 'ES': 'EUR',
+    'FR': 'EUR', 'GB': 'GBP', 'HK': 'HKD', 'ID': 'IDR', 'IN': 'INR', 'IT': 'EUR',
+    'JP': 'JPY', 'KR': 'KRW', 'MX': 'MXN', 'MY': 'MYR', 'NL': 'EUR', 'NZ': 'NZD',
+    'PH': 'PHP', 'SG': 'SGD', 'TH': 'THB', 'TR': 'TRY', 'TW': 'TWD', 'US': 'USD',
+    'VN': 'VND',
+}
+# 官方定价弹窗里 Plus 方案的升级按钮文案（覆盖中英；其余语言走接口回退）。
+UPGRADE_BUTTON_PATTERNS = (
+    r'^\s*get\s+plus\s*$', r'^\s*upgrade(?:\s+to\s+plus|\s+plan)?\s*$',
+    r'^\s*升级(?:到|至)?\s*plus\s*$', r'^\s*立即升级\s*$', r'^\s*升级方案\s*$',
+    r'^\s*获取\s*plus\s*$',
+)
 
 
 def google_host(host):
@@ -418,27 +442,66 @@ def verify_access_token(page, job):
         raise OrderOpenError('官方账户列表中没有该订单的账户，请让账号本人重新提交 Session。')
 
 
-def checkout_settings():
+def checkout_settings(page=None):
+    """Billing identity: explicit env overrides win, else mirror the official
+    client by deriving the country from the exit IP (Cloudflare trace)."""
+    country = (os.environ.get('CHATGPT_BILLING_COUNTRY') or '').strip().upper()
+    currency = (os.environ.get('CHATGPT_BILLING_CURRENCY') or '').strip().upper()
+    if (not country or not currency) and page is not None:
+        geo = page.evaluate("""async () => {
+          try {
+            const r = await fetch('https://chatgpt.com/cdn-cgi/trace',
+                                  {cache: 'no-store', signal: AbortSignal.timeout(8000)});
+            if (!r.ok) return {};
+            const m = (await r.text()).match(/^loc=(\\w\\w)\\s*$/m);
+            return m ? {country: m[1]} : {};
+          } catch (e) { return {}; }
+        }""")
+        geo_country = geo.get('country') if isinstance(geo, dict) else ''
+        if not country and isinstance(geo_country, str) and len(geo_country) == 2:
+            country = geo_country.upper()
+        if not currency and country:
+            currency = IP_COUNTRY_CURRENCY.get(country, '')
     plan = (os.environ.get('CHATGPT_CHECKOUT_PLAN') or 'chatgptplusplan').strip() or 'chatgptplusplan'
-    country = (os.environ.get('CHATGPT_BILLING_COUNTRY') or 'US').strip().upper() or 'US'
-    currency = (os.environ.get('CHATGPT_BILLING_CURRENCY') or 'USD').strip().upper() or 'USD'
-    return {'plan_name': plan, 'checkout_ui_mode': 'hosted',
-            'billing_details': {'country': country, 'currency': currency},
+    return {'plan_name': plan, 'country': country or 'US', 'currency': currency or 'USD'}
+
+
+def hosted_checkout_body(settings):
+    # 社区实测可用的 hosted 最小字段集；entry_point 等额外字段会污染 hosted 支付链接，不要添加。
+    return {'plan_name': settings['plan_name'], 'checkout_ui_mode': 'hosted',
+            'billing_details': {'country': settings['country'], 'currency': settings['currency']},
             'cancel_url': CHECKOUT_CANCEL_URL}
 
 
-def chatgpt_checkout(page, job):
-    """Create the Stripe checkout session under the customer's identity (in-page fetch)."""
+def official_checkout_body(settings):
+    """Mirror the native web request field-for-field (custom embedded checkout)."""
+    return {'plan_name': settings['plan_name'], 'checkout_source': CHECKOUT_SOURCE,
+            'entry_point': CHECKOUT_ENTRY_POINT,
+            'billing_details': {'country': settings['country'], 'currency': settings['currency']},
+            'supports_saved_payment_link': True, 'checkout_ui_mode': 'custom',
+            'cancel_url': PRICING_MODAL_URL, 'purchase_attempt_id': str(uuid.uuid4())}
+
+
+def chatgpt_checkout(page, job, body, *, bearer=False):
+    """Create the checkout session under the customer's identity (in-page fetch).
+
+    The official web client authenticates with session cookies alone and never
+    sends a Bearer header; only token-only orders (no cookie) must use Bearer.
+    """
+    headers = {'Content-Type': 'application/json', 'chatgpt-account-id': job.get('account_id') or '',
+               'oai-language': 'en-US', 'x-openai-checkout-source': CHECKOUT_SOURCE}
+    if bearer:
+        headers['Authorization'] = 'Bearer ' + (job.get('accessToken') or '')
     result = page.evaluate("""async (args) => {
       const r = await fetch('https://chatgpt.com/backend-api/payments/checkout', {
         method: 'POST', credentials: 'include', cache: 'no-store',
-        headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + args.accessToken},
+        headers: args.headers,
         body: JSON.stringify(args.body), signal: AbortSignal.timeout(20000),
       });
       const text = await r.text();
       let data = null; try { data = JSON.parse(text); } catch (e) {}
       return {http_status:r.status, data:data, text:text.slice(0, 300)};
-    }""", {'accessToken': job.get('accessToken') or '', 'body': checkout_settings()})
+    }""", {'headers': headers, 'body': body})
     status = result.get('http_status') if isinstance(result, dict) else None
     if type(status) is not int or status != 200:
         data = result.get('data') if isinstance(result, dict) else None
@@ -511,8 +574,18 @@ def stripe_init_hosted_url(context, sid, publishable_key):
 
 
 def checkout_payment_url(context, data, has_web_cookie):
-    """Pick the best payment page URL: complete hosted link > Stripe init >
+    """Custom (embedded) sessions open the in-account checkout page; hosted
+    sessions use the reliable link chain: complete hosted link > Stripe init >
     client_secret fragment > response URL > in-account wrapper (needs cookie)."""
+    tag = data.get('tag')
+    ui_mode = data.get('checkout_ui_mode')
+    if tag == 'custom_checkout_session' or ui_mode == 'custom':
+        sid = checkout_session_id(data)
+        if sid and has_web_cookie:
+            entity = data.get('processor_entity')
+            entity = entity.strip() if isinstance(entity, str) and entity.strip() else 'openai_llc'
+            return CHECKOUT_WRAPPER_BASE + entity + '/' + sid
+        return ''
     sid = checkout_session_id(data)
     url = data.get('url')
     url = url if isinstance(url, str) else ''
@@ -534,6 +607,50 @@ def checkout_payment_url(context, data, has_web_cookie):
         entity = entity.strip() if isinstance(entity, str) and entity.strip() else 'openai_llc'
         return f'https://chatgpt.com/checkout/{entity}/{sid}'
     return ''
+
+
+def upgrade_via_official_ui(page):
+    """Click the official Plus upgrade CTA so the native front-end (with its
+    sentinel token, device id, and IP-based billing) creates the checkout itself.
+    Returns True once the in-account checkout page is reached."""
+    scope = page
+    try:
+        dialog = page.locator('[role="dialog"]').first
+        if dialog.is_visible():
+            scope = dialog
+    except Exception:
+        pass
+    clicked = False
+    for pattern in UPGRADE_BUTTON_PATTERNS:
+        try:
+            buttons = scope.get_by_role('button', name=re.compile(pattern, re.I))
+            buttons.first.wait_for(timeout=2500)
+        except Exception:
+            continue
+        try:
+            buttons.first.click(timeout=5000)
+            clicked = True
+            break
+        except Exception:
+            continue
+    if not clicked:
+        return False
+    try:
+        page.wait_for_url('**/checkout/**', timeout=15000)
+        return True
+    except Exception:
+        pass
+    # The checkout view can also render in place without a URL change.
+    try:
+        state = page.evaluate("""() => ({
+          card_fields: document.querySelectorAll('[data-elements-stable-field-name], input[name="cardNumber"], input[autocomplete="cc-number"]').length,
+          heading: /configure your plan|配置你的方案/i.test((document.body && document.body.innerText || '').slice(0, 4000)),
+        })""")
+        if isinstance(state, dict) and (state.get('card_fields') or state.get('heading')):
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def check_chatgpt_page_login(page, page_name):
@@ -597,12 +714,48 @@ def open_order(browser, job, *, session_only=False, diagnose_session=False):
             if diagnose_session:
                 print('会话诊断 · 页面加载后账户仍匹配，本次会话验证通过。')
             return context, expires
+        if cookie_mode:
+            # 首选路径：官方定价弹窗里点击升级，由官方前端（含 sentinel 令牌、设备 ID、
+            # 按 IP 计费）自行创建支付单，支付表单内嵌在 chatgpt.com 页内。
+            stage = '打开官方升级入口'
+            response = page.goto(PRICING_MODAL_URL, wait_until='domcontentloaded', timeout=45000)
+            if response is not None and response.status >= 400:
+                raise OrderOpenError(f'官方升级入口返回 HTTP {response.status}。')
+            if diagnose_session and response is not None:
+                print(f'会话诊断 · 官方升级入口导航返回 HTTP {response.status}。')
+            # Observe the page briefly so the pricing modal can render client-side.
+            page.wait_for_timeout(3000)
+            stage = '核对官方升级入口登录状态'
+            check_chatgpt_page_login(page, 'ChatGPT 升级入口')
+            stage = '点击官方升级按钮'
+            official = False
+            try:
+                official = upgrade_via_official_ui(page)
+            except Exception:
+                official = False
+            if official:
+                if diagnose_session:
+                    print('建单诊断 · 官方界面已自行创建支付单并进入内嵌支付页（未手工调用建单接口）。')
+                stage = '核对支付页登录状态'
+                page.wait_for_timeout(3000)
+                check_chatgpt_page_login(page, '支付页')
+                verify_chatgpt_session(page, job)
+                check_chatgpt_page_login(page, '支付页')
+                if diagnose_session:
+                    print('会话诊断 · 支付页上账户仍匹配。')
+                return context, expires
+            if diagnose_session:
+                print('建单诊断 · 未能通过官方界面进入支付页，回退为接口建单（Cookie 认证，无 Bearer，逐字段对齐官方请求）。')
         stage = '创建官方支付单'
         fallback_billing = False
+        settings = checkout_settings(page)
+        body = official_checkout_body(settings) if cookie_mode else hosted_checkout_body(settings)
         try:
-            data = chatgpt_checkout(page, job)
+            data = chatgpt_checkout(page, job, body, bearer=not cookie_mode)
             if diagnose_session:
                 print(f"建单诊断 · 官方响应字段：{', '.join(sorted(data)) or '（空）'}")
+                if cookie_mode:
+                    print(f"建单诊断 · 账单地区：{settings['country']}/{settings['currency']}")
             pay_url = checkout_payment_url(context, data, cookie_mode)
             if not pay_url:
                 raise CheckoutError('官方响应里没有可用的支付链接')
@@ -617,13 +770,14 @@ def open_order(browser, job, *, session_only=False, diagnose_session=False):
         response = page.goto(pay_url, wait_until='domcontentloaded', timeout=45000)
         if response is not None and response.status >= 400:
             raise OrderOpenError(f"{'账单页' if fallback_billing else '支付页'}返回 HTTP {response.status}。")
-        if fallback_billing:
-            stage = '核对账单页登录状态'
+        if cookie_mode:
+            stage = '核对支付页登录状态'
+            page_name = '账单页' if fallback_billing else '支付页'
             # Observe the page briefly so client-side login prompts can render after navigation.
             page.wait_for_timeout(3000)
-            check_chatgpt_page_login(page, 'ChatGPT 账单页')
+            check_chatgpt_page_login(page, page_name)
             verify_chatgpt_session(page, job)
-            check_chatgpt_page_login(page, 'ChatGPT 账单页')
+            check_chatgpt_page_login(page, page_name)
             if diagnose_session:
                 print('会话诊断 · 页面加载后账户仍匹配，本次会话验证通过。')
         elif diagnose_session:

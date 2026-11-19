@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import sys
 import types
@@ -301,18 +302,42 @@ class PaymentCommandTests(SimpleTestCase):
         job = {**identity, 'sessionToken': 'synthetic-session',
                'expires': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
         checkout_failure = {'http_status': 400, 'data': None, 'text': ''}
-        for status, prompt_count, session_after_navigation, message in (
-                (200, 1, identity, '账单页要求重新登录'),
-                (200, 0, {'http_status': 401}, '会话接口返回 HTTP 401'),
-                (403, 0, identity, '账单页返回 HTTP 403')):
-            with self.subTest(status=status, prompt_count=prompt_count, message=message):
+        for prompt_counts, session_after_navigation, message in (
+                ([0, 1], identity, '账单页要求重新登录'),
+                ([0, 0], {'http_status': 401}, '会话接口返回 HTTP 401')):
+            with self.subTest(prompt_counts=prompt_counts, message=message), \
+                    patch.dict(os.environ, {'CHATGPT_BILLING_COUNTRY': 'US',
+                                            'CHATGPT_BILLING_CURRENCY': 'USD'}):
                 browser = MagicMock()
                 context = browser.new_context.return_value
                 page = context.new_page.return_value
                 page.url = 'https://chatgpt.com/settings/billing'
+                # The official pricing modal offers no upgrade button; the API path runs.
+                page.locator.return_value.first.is_visible.return_value = False
+                page.get_by_role.return_value.first.wait_for.side_effect = RuntimeError('no button')
+                page.goto.return_value.status = 200
+                page.get_by_text.return_value.filter.return_value.count.side_effect = prompt_counts
+                page.evaluate.side_effect = [identity, checkout_failure, session_after_navigation]
+
+                with self.assertRaisesRegex(OrderOpenError, message):
+                    open_order(browser, job)
+
+                context.close.assert_called_once()
+
+    def test_official_upgrade_entry_rejections_close_context(self):
+        identity = {'email': 'order@example.test', 'account_id': 'synthetic-account'}
+        job = {**identity, 'sessionToken': 'synthetic-session',
+               'expires': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
+        for status, prompt_count, message in ((403, 0, '官方升级入口返回 HTTP 403'),
+                                              (200, 1, '升级入口要求重新登录')):
+            with self.subTest(status=status, prompt_count=prompt_count, message=message):
+                browser = MagicMock()
+                context = browser.new_context.return_value
+                page = context.new_page.return_value
+                page.url = 'https://chatgpt.com/#pricing'
                 page.goto.return_value.status = status
                 page.get_by_text.return_value.filter.return_value.count.return_value = prompt_count
-                page.evaluate.side_effect = [identity, checkout_failure, session_after_navigation]
+                page.evaluate.side_effect = [identity]
 
                 with self.assertRaisesRegex(OrderOpenError, message):
                     open_order(browser, job)
