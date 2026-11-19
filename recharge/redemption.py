@@ -163,9 +163,9 @@ def revoke_card(actor, pk):
 
 
 @transaction.atomic
-def change_order(actor, pk, data):
+def change_order(actor, pk, data, lock_version=True):
     order = RedemptionOrder.objects.select_for_update().select_related('card').get(pk=pk)
-    if type(data.get('version')) is not int or data['version'] != order.version:
+    if lock_version and (type(data.get('version')) is not int or data['version'] != order.version):
         raise Problem('订单已被更新，请刷新后重试。', 409)
     if order.assigned_to_id and order.assigned_to_id != actor.pk:
         raise Problem('此订单已由其他管理员接手。', 409)
@@ -175,17 +175,19 @@ def change_order(actor, pk, data):
     if action == 'start' and before == 'queued':
         order.status, order.assigned_to = 'processing', actor
     elif action == 'complete' and before == 'processing':
-        order.cost_cents = cents_field(data, 'cost_cents', maximum=settings.MAX_ORDER_CENTS * 2)
-        order.payment_reference = text_field(data, 'reference', 6)
+        order.cost_cents = (cents_field(data, 'cost_cents', maximum=settings.MAX_ORDER_CENTS * 2, zero=True)
+                            if data.get('cost_cents') is not None else 0)
+        # No receipt recorded: store NULL so the unique constraint allows repeat occurrences.
+        order.payment_reference = text_field(data, 'reference', 0) or None
         order.status = 'succeeded'
         order.session_encrypted = ''
     elif action == 'refund' and before in ('queued', 'processing'):
         order.status = 'refund_pending'
         order.assigned_to = actor
-        order.note = text_field(data, 'note', 3, 240)
+        order.note = text_field(data, 'note', 0, 240)
         order.session_encrypted = ''
     elif action == 'confirm_refund' and before == 'refund_pending':
-        order.refund_reference = text_field(data, 'reference', 6)
+        order.refund_reference = text_field(data, 'reference', 0) or None
         order.status = 'refunded'
         order.session_encrypted = ''
     else:
@@ -196,6 +198,40 @@ def change_order(actor, pk, data):
         BrowserLaunch.objects.filter(order=order, status='pending').update(status='cancelled')
     audit(actor, 'redemption.' + str(action), order, before=before, after=order.status)
     return order
+
+
+BATCH_ACTIONS = ('start', 'complete', 'refund', 'confirm_refund')
+
+
+def change_orders(actor, data):
+    """Apply one transition to many orders. Each order commits on its own;
+    failures are collected per order instead of rolling back the whole batch."""
+    action = data.get('action')
+    if action not in BATCH_ACTIONS:
+        raise Problem('不允许此批量操作。')
+    ids = data.get('ids')
+    if (not isinstance(ids, list) or not 1 <= len(ids) <= 200
+            or any(not isinstance(pk, str) for pk in ids)):
+        raise Problem('请选择需要批量处理的订单，单次最多 200 单。')
+    if data.get('confirmed') is not True:
+        raise Problem('请核对真实处理情况后确认。')
+    payload = {'action': action, 'confirmed': True}
+    for key in ('reference', 'note', 'cost_cents'):
+        if data.get(key) not in (None, ''):
+            payload[key] = data[key]
+    results = []
+    for pk in ids:
+        try:
+            order = change_order(actor, pk, payload, lock_version=False)
+            results.append({'id': pk, 'ok': True, 'status': order.status})
+        except Problem as error:
+            results.append({'id': pk, 'ok': False, 'error': error.message})
+        except ValidationError:
+            results.append({'id': pk, 'ok': False, 'error': '订单不存在。'})
+        except RedemptionOrder.DoesNotExist:
+            results.append({'id': pk, 'ok': False, 'error': '订单不存在。'})
+    succeeded = sum(1 for result in results if result['ok'])
+    return {'results': results, 'succeeded': succeeded, 'failed': len(results) - succeeded}
 
 
 def active_agents(user):

@@ -168,8 +168,7 @@ class RedemptionOrder(models.Model):
         indexes = [models.Index(fields=['status', '-created_at'])]
         constraints = [
             models.CheckConstraint(condition=Q(status__in=Order.State.values), name='redemption_valid_state'),
-            models.CheckConstraint(condition=~Q(status='succeeded') | Q(cost_cents__isnull=False, cost_cents__gt=0, payment_reference__isnull=False), name='redemption_paid_has_receipt'),
-            models.CheckConstraint(condition=~Q(status='refunded') | Q(refund_reference__isnull=False), name='redemption_refund_has_receipt'),
+            models.CheckConstraint(condition=~Q(status='succeeded') | Q(cost_cents__isnull=False), name='redemption_paid_has_cost'),
         ]
 
 

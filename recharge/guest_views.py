@@ -149,6 +149,11 @@ def transition(request, data, pk):
     return {'order': service.order_json(service.change_order(request.user, pk, data), True)}
 
 @endpoint(['POST'], staff=True)
+def batch_transition(request, data):
+    throttle('order_batch', str(request.user.pk), 20, 60)
+    return service.change_orders(request.user, data)
+
+@endpoint(['POST'], staff=True)
 def launch(request, data, pk):
     job = service.launch_order(request.user, pk, data)
     return {'launch_id': str(job.pk), 'status': 'pending'}

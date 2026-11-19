@@ -257,6 +257,59 @@ class GuestTests(TestCase):
         svc.change_order(self.operator,order.pk,{'action':'confirm_refund','version':1,'confirmed':True,'reference':'refund-test-reference'})
         order.refresh_from_db();self.assertEqual(order.status,'refunded')
 
+    def test_complete_without_reference_or_cost_defaults_to_zero(self):
+        order,_=self.create_order()
+        svc.change_order(self.operator,order.pk,{'action':'start','version':0,'confirmed':True})
+        order=svc.change_order(self.operator,order.pk,{'action':'complete','version':1,'confirmed':True})
+        self.assertEqual(order.status,'succeeded')
+        self.assertIsNone(order.payment_reference)
+        self.assertEqual(order.cost_cents,0)
+
+    def test_refund_note_and_refund_reference_are_optional(self):
+        order,_=self.create_order()
+        order=svc.change_order(self.operator,order.pk,{'action':'refund','version':0,'confirmed':True})
+        self.assertEqual(order.status,'refund_pending');self.assertEqual(order.note,'')
+        order=svc.change_order(self.operator,order.pk,{'action':'confirm_refund','version':1,'confirmed':True})
+        self.assertEqual(order.status,'refunded');self.assertIsNone(order.refund_reference)
+
+    def test_batch_transition_collects_per_order_failures(self):
+        processing,_=self.create_order()
+        svc.change_order(self.operator,processing.pk,{'action':'start','version':0,'confirmed':True})
+        queued,_=self.create_order()
+        claimed,_=self.create_order()
+        svc.change_order(self.other,claimed.pk,{'action':'start','version':0,'confirmed':True})
+        result=svc.change_orders(self.operator,{'action':'complete','confirmed':True,
+                                                'ids':[str(processing.pk),str(queued.pk),str(claimed.pk)]})
+        self.assertEqual(result['succeeded'],1);self.assertEqual(result['failed'],2)
+        by_id={r['id']:r for r in result['results']}
+        self.assertTrue(by_id[str(processing.pk)]['ok'])
+        self.assertIn('不允许此状态变更',by_id[str(queued.pk)]['error'])
+        self.assertIn('其他管理员',by_id[str(claimed.pk)]['error'])
+        processing.refresh_from_db();queued.refresh_from_db();claimed.refresh_from_db()
+        self.assertEqual(processing.status,'succeeded')
+        self.assertEqual(queued.status,'queued')
+        self.assertEqual(claimed.status,'processing')
+
+    def test_batch_transition_validates_and_reports_missing_orders(self):
+        result=svc.change_orders(self.operator,{'action':'start','confirmed':True,
+                                                'ids':[str(uuid.uuid4()),'not-a-uuid']})
+        self.assertEqual(result['succeeded'],0);self.assertEqual(result['failed'],2)
+        self.assertTrue(all('订单不存在' in r['error'] for r in result['results']))
+        order,_=self.create_order()
+        with self.assertRaises(Problem):svc.change_orders(self.operator,{'action':'delete','ids':[str(order.pk)],'confirmed':True})
+        with self.assertRaises(Problem):svc.change_orders(self.operator,{'action':'start','ids':[],'confirmed':True})
+        with self.assertRaises(Problem):svc.change_orders(self.operator,{'action':'start','ids':[str(order.pk)]})
+        with self.assertRaises(Problem):svc.change_orders(self.operator,{'action':'start','ids':[str(order.pk)]*201,'confirmed':True})
+
+    def test_batch_transition_endpoint_requires_staff(self):
+        order,_=self.create_order();c=self.ops_client()
+        payload={'action':'start','ids':[str(order.pk)],'confirmed':True}
+        self.assertEqual(self.post('ops/orders/batch-transition',payload).status_code,401)
+        response=self.post('ops/orders/batch-transition',payload,c)
+        self.assertEqual(response.status_code,200,response.content)
+        self.assertEqual(response.json()['succeeded'],1)
+        order.refresh_from_db();self.assertEqual(order.status,'processing')
+
     def test_cleanup_wipes_expired_unfinished_credentials(self):
         order,_=self.create_order()
         RedemptionOrder.objects.filter(pk=order.pk).update(credential_expires_at=timezone.now()-timedelta(seconds=1))
