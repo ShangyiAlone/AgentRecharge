@@ -77,16 +77,30 @@ def endpoint(methods, auth=False, staff=False):
     return decorate
 
 
-def ip(request):
+def client_address(request):
     # A trusted, isolated reverse proxy must overwrite X-Real-IP, never append it.
     peer = request.META.get('REMOTE_ADDR', '')
     try:
-        address = ipaddress.ip_address(peer)
-        if any(address in network for network in settings.TRUSTED_PROXY_NETWORKS):
-            return str(ipaddress.ip_address(request.META.get('HTTP_X_REAL_IP', '')))
-        return str(address)
+        address = canonical_ip(peer)
     except ValueError:
-        return peer or 'unknown'
+        return None
+    if any(ipaddress.ip_address(address) in network for network in settings.TRUSTED_PROXY_NETWORKS):
+        try:
+            return canonical_ip(request.META.get('HTTP_X_REAL_IP', ''))
+        except ValueError:
+            pass
+    return address
+
+
+def canonical_ip(value):
+    address = ipaddress.ip_address(value)
+    if getattr(address, 'scope_id', None) is not None:
+        raise ValueError('Scoped IP addresses are unsupported')
+    return str(getattr(address, 'ipv4_mapped', None) or address)
+
+
+def ip(request):
+    return client_address(request) or 'unknown'
 
 
 def user_json(user):

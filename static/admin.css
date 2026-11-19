@@ -143,7 +143,7 @@ body[data-admin='true'] > .admin-shell {
 @media (max-width: 680px) {
   .admin-shell.has-sidebar { grid-template-columns: minmax(0, 1fr); gap: 18px; }
   body[data-admin='true'] > .admin-shell { padding: 14px 16px 34px; }
-  .admin-sidebar { position: static; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 5px; }
+  .admin-sidebar { position: static; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; padding: 5px; }
   .admin-sidebar a { padding: 10px 4px; text-align: center; font-size: 12px; }
   .admin-main .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .admin-main .profit-metric { grid-column: 1 / -1; }

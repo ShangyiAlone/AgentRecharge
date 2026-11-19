@@ -2,6 +2,7 @@ from django.urls import path
 from recharge import guest_views as views
 from recharge.views import health, ops_products
 from recharge import catalog_views as catalog
+from recharge import ip_blocks
 
 urlpatterns = [
     path('', catalog.catalog, name='home'),
@@ -9,6 +10,8 @@ urlpatterns = [
     path('products', catalog.catalog, name='catalog'),
     path('products/services/<slug:platform>', catalog.service_detail, name='service-detail'),
     path('products/<uuid:pk>', catalog.detail, name='product-detail'),
+    path('admin/ip-blocks', ip_blocks.manage),
+    path('api/ops/ip-blocks', ip_blocks.entries),
     path('admin/products', catalog.manage, name='products-admin'),
     path('api/ops/products', ops_products),
     path('admin', views.admin), path('admin/', views.admin), path('healthz', health),

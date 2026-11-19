@@ -1,0 +1,29 @@
+{% extends 'store_base.html' %}
+{% load static %}
+{% block title %}IP 封禁 · AgentRecharge{% endblock %}
+{% block title_attributes %}data-i18n="IP 封禁"{% endblock %}
+{% block metadata %}<meta name="robots" content="noindex,nofollow,noarchive">{% endblock %}
+{% block body_attributes %}class="store-page store-admin"{% endblock %}
+{% block navigation %}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'admin.css' %}">{% endblock %}
+{% block scripts %}<script src="{% static 'ip-blocks.js' %}" defer></script>{% endblock %}
+{% block content %}
+<div class="admin-shell has-sidebar">
+  {% include 'admin_nav.html' with admin_section='ip-blocks' %}
+  <section class="admin-content">
+    <div class="store-admin-heading"><h1 data-i18n="IP 封禁">IP 封禁</h1></div>
+    <p data-i18n="封禁的 IP 将无法访问用户端。可随时解除封禁。">封禁的 IP 将无法访问用户端。可随时解除封禁。</p>
+    <p id="ip-status" role="status"></p>
+    <a id="ip-login" href="/admin" hidden data-i18n="管理员登录">管理员登录</a>
+    <form id="ip-form" class="panel" hidden>
+      <label class="field"><span data-i18n="IP 地址">IP 地址</span><input name="address" required maxlength="45" autocomplete="off"></label>
+      <label class="field"><span data-i18n="原因">原因</span><input name="reason" required maxlength="120"></label>
+      <button type="submit" class="button" data-i18n="封禁">封禁</button>
+    </form>
+    <p id="ip-empty" data-i18n="暂无封禁记录。" hidden>暂无封禁记录。</p>
+    <div class="table-panel space-top" id="ip-table" hidden><div class="table-wrap">
+      <table><thead><tr><th data-i18n="IP 地址">IP 地址</th><th data-i18n="原因">原因</th><th data-i18n="操作">操作</th></tr></thead><tbody id="ip-rows"></tbody></table>
+    </div></div>
+  </section>
+</div>
+{% endblock %}

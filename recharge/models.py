@@ -182,6 +182,12 @@ class BrowserAgent(models.Model):
     last_seen_at = models.DateTimeField(auto_now=True)
 
 
+class BlockedIP(models.Model):
+    address = models.GenericIPAddressField(unique=True, unpack_ipv4=True)
+    reason = models.CharField(max_length=120)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class BrowserLaunch(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     order = models.ForeignKey(RedemptionOrder, on_delete=models.PROTECT)
