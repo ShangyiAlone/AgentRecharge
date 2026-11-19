@@ -1,0 +1,117 @@
+import json
+import time
+import uuid
+
+from django.contrib.auth import get_user_model
+from django.test import Client, TestCase
+
+from recharge.models import AuditEvent, Product
+
+
+class CatalogTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.operator = get_user_model().objects.create_user('catalog-operator', is_staff=True)
+        cls.product = Product.objects.create(name='GPT Plus 测试月卡', platform='GPT',
+                                             description='测试商品说明', sale_cents=9900)
+        cls.draft = Product.objects.create(name='GPT 未发布草稿', platform='GPT',
+                                           description='草稿', active=False, sale_cents=None)
+        cls.claude = Product.objects.create(name='Claude 测试商品', platform='Claude',
+                                            description='其他类型', sale_cents=19900)
+
+    def operator_client(self, csrf=False):
+        client = Client(enforce_csrf_checks=csrf)
+        client.force_login(self.operator)
+        session = client.session
+        session['operator_mfa_at'] = time.time()
+        session.save()
+        return client
+
+    def payload(self, **changes):
+        return {'id': str(self.product.pk), 'name': self.product.name, 'platform': 'GPT',
+                'description': self.product.description, 'sale_cents': 12950, 'active': True,
+                'target_label': self.product.target_label, 'target_help': self.product.target_help,
+                **changes}
+
+    def save_product(self, client, **changes):
+        return client.post('/api/ops/products', json.dumps(self.payload(**changes)),
+                           content_type='application/json')
+
+    def test_public_catalog_and_details_show_configured_products(self):
+        response = self.client.get('/products')
+        self.assertContains(response, self.product.name)
+        self.assertContains(response, '99.00')
+        self.assertNotContains(response, self.draft.name)
+        self.assertNotContains(response, self.claude.name)
+        detail = self.client.get(f'/products/{self.product.pk}')
+        self.assertContains(detail, self.product.description)
+        self.assertContains(detail, 'data-contact-open')
+        self.assertNotContains(detail, '/pay?product=')
+        for hidden in (self.draft, self.claude):
+            self.assertEqual(self.client.get(f'/products/{hidden.pk}').status_code, 404)
+
+    def test_empty_catalog_and_product_text_are_safe(self):
+        Product.objects.filter(platform='GPT').update(active=False)
+        self.assertContains(self.client.get('/products'), 'GPT 代充服务')
+        self.assertContains(self.client.get('/products'), 'Gemini 代充服务')
+        self.product.name = '<script>alert(1)</script>'
+        self.product.active = True
+        self.product.save()
+        response = self.client.get('/products')
+        self.assertContains(response, '&lt;script&gt;alert(1)&lt;/script&gt;')
+        self.assertNotContains(response, '<script>alert(1)</script>')
+
+    def test_management_requires_staff_fresh_mfa_and_csrf(self):
+        self.assertEqual(self.client.get('/api/ops/products').status_code, 401)
+        ordinary = get_user_model().objects.create_user('catalog-buyer')
+        self.client.force_login(ordinary)
+        self.assertEqual(self.client.get('/api/ops/products').status_code, 403)
+        admin = self.operator_client(csrf=True)
+        self.assertEqual(self.save_product(admin).status_code, 403)
+        session = admin.session
+        session['operator_mfa_at'] = 0
+        session.save()
+        self.assertEqual(admin.get('/api/ops/products').status_code, 401)
+        shell = self.client.get('/admin/products')
+        self.assertEqual(shell['X-Robots-Tag'], 'noindex, nofollow, noarchive')
+        self.assertNotContains(shell, self.product.name)
+
+    def test_admin_can_price_publish_and_unpublish_a_draft(self):
+        admin = self.operator_client()
+        items = admin.get('/api/ops/products').json()['items']
+        self.assertIn(str(self.draft.pk), [item['id'] for item in items])
+        self.assertNotIn(str(self.claude.pk), [item['id'] for item in items])
+        response = self.save_product(admin, id=str(self.draft.pk), name='GPT 新方案', sale_cents=15925)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(self.client.get(f'/products/{self.draft.pk}'), '159.25')
+        self.assertTrue(AuditEvent.objects.filter(action='product.saved', object_id=str(self.draft.pk)).exists())
+        self.assertEqual(self.save_product(admin, id=str(self.draft.pk), active=False, sale_cents=None).status_code, 200)
+        self.assertEqual(self.client.get(f'/products/{self.draft.pk}').status_code, 404)
+        self.assertEqual(self.save_product(admin, id=None, name='GPT 新增商品').status_code, 200)
+        for price in (0, -1, 10.5, True, None):
+            self.assertEqual(self.save_product(admin, sale_cents=price).status_code, 400)
+
+    def test_gemini_service_and_contact_pages_exist_without_a_configured_price(self):
+        response = self.client.get('/products', {'type': 'Gemini'})
+        self.assertContains(response, 'Gemini 代充服务')
+        self.assertNotContains(response, self.product.name)
+        detail = self.client.get('/products/services/gemini')
+        self.assertContains(detail, 'Gemini / Google AI')
+        self.assertContains(detail, 'data-contact-open')
+        self.assertNotContains(detail, '/pay')
+        self.assertEqual(self.client.get('/products/services/unknown').status_code, 404)
+        self.assertEqual(self.client.get('/products', {'type': 'unknown'}).status_code, 404)
+
+    def test_admin_can_publish_and_price_a_gemini_plan(self):
+        admin = self.operator_client()
+        response = self.save_product(admin, id=None, platform='Gemini', name='Gemini 测试方案', sale_cents=18888)
+        self.assertEqual(response.status_code, 200)
+        product_id = response.json()['product']['id']
+        public = self.client.get('/products', {'type': 'Gemini'})
+        self.assertContains(public, 'Gemini 测试方案')
+        self.assertContains(public, '188.88')
+        self.assertNotContains(self.client.get('/products', {'type': 'GPT'}), 'Gemini 测试方案')
+        self.assertIn(product_id, [item['id'] for item in admin.get('/api/ops/products').json()['items']])
+        detail = self.client.get(f'/products/{product_id}')
+        self.assertContains(detail, 'Gemini 测试方案')
+        self.assertContains(detail, 'data-contact-open')

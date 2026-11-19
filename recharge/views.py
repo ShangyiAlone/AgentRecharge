@@ -22,6 +22,7 @@ from django.views.decorators.http import require_GET
 from . import services
 from .models import AuditEvent, Order, Product, Purchase
 from .platforms import SUPPORTED_PLATFORMS, normalize_platform
+from .catalog_views import CATALOG_PLATFORMS
 from .security import Problem, cents_field, decrypt, password_field, text_field, throttle, verify_totp
 
 logger = logging.getLogger(__name__)
@@ -194,6 +195,7 @@ def sign_in(request, data):
     login(request, user)
     if user.is_staff:
         request.session['operator_mfa_at'] = time.time()
+        request.session.set_expiry(settings.OPERATOR_SESSION_SECONDS)
     services.audit(user, 'account.login', user)
     return {'user': user_json(user), 'csrf': get_token(request)}
 
@@ -262,12 +264,17 @@ def ops_dashboard(request, data):
     }
 
 
-@endpoint(['POST'], staff=True)
+@endpoint(['GET', 'POST'], staff=True)
 def ops_products(request, data):
+    if request.method == 'GET':
+        products = Product.objects.filter(platform__in=CATALOG_PLATFORMS).order_by('-created_at', 'pk')
+        return {'items': [product_json(product) for product in products]}
     throttle('ops_write', str(request.user.pk), 60, 600)
     fields = {key: text_field(data, key, maximum=maximum) for key, maximum in
               [('name', 80), ('platform', 40), ('description', 240), ('target_label', 40), ('target_help', 200)]}
-    fields['platform'] = normalize_platform(fields['platform'])
+    # Catalog-only services can be quoted manually without changing fulfillment platforms.
+    if fields['platform'] != 'Gemini':
+        fields['platform'] = normalize_platform(fields['platform'])
     if type(data.get('active')) is not bool:
         raise Problem('请明确设置上架状态。')
     fields['active'] = data['active']

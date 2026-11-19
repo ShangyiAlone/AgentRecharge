@@ -1,0 +1,41 @@
+{% load static %}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f5f3ed">
+  {% block metadata %}{% endblock %}
+  <title {% block title_attributes %}data-i18n="AI 商品 · AgentRecharge"{% endblock %}>{% block title %}AI 商品 · AgentRecharge{% endblock %}</title>
+  <link rel="icon" href="{% static 'favicon.svg' %}">
+  <link rel="stylesheet" href="{% static 'app.css' %}">
+  <link rel="stylesheet" href="{% static 'public.css' %}">
+  <link rel="stylesheet" href="{% static 'catalog.css' %}">
+  <script src="{% static 'i18n.js' %}" defer></script>
+  <script src="{% static 'contacts.js' %}" defer></script>
+  <script src="{% static 'catalog.js' %}" defer></script>
+  {% block scripts %}{% endblock %}
+</head>
+<body {% block body_attributes %}class="store-page"{% endblock %}>
+  <header class="topbar">
+    <a href="/products" class="brand"><span class="brand-mark">↗</span>AgentRecharge</a>
+    <div class="header-tools">
+      {% block navigation %}
+      <a href="/products" data-i18n="浏览商品">浏览商品</a>
+      <a href="/" data-i18n="兑换卡密">兑换卡密</a>
+      <button class="text-button" type="button" data-contact-open data-i18n="联系客服">联系客服</button>
+      {% endblock %}
+      <label class="language-picker">
+        <span data-i18n="语言">语言</span>
+        <select id="language-select" aria-label="语言" dir="ltr">
+          <option value="zh-CN">简体中文</option><option value="en">English</option>
+          <option value="ru">Русский</option><option value="be">Беларуская</option><option value="fa">فارسی</option>
+        </select>
+      </label>
+    </div>
+  </header>
+  <main class="store-main">{% block content %}{% endblock %}</main>
+  <footer><span data-i18n="让更多人，用上更好的 AI。">让更多人，用上更好的 AI。</span><span data-i18n="独立服务 · 非官方充值入口">独立服务 · 非官方充值入口</span></footer>
+  <dialog id="store-contacts" aria-labelledby="store-contacts-title"><div class="modal-body"><div class="modal-heading"><div><h2 id="store-contacts-title" data-i18n="联系客服">联系客服</h2><p data-i18n="选择联系方式，点击打开或复制。">选择联系方式，点击打开或复制。</p></div><button class="icon-button" type="button" data-contact-close aria-label="关闭">×</button></div><div class="contact-list" id="store-contact-list"></div><p class="muted" data-i18n="QQ 跳转需已安装客户端；无法打开时，可复制号码在 QQ 中搜索。">QQ 跳转需已安装客户端；无法打开时，可复制号码在 QQ 中搜索。</p><p id="store-contact-status" class="muted" role="status"></p></div></dialog>
+</body>
+</html>

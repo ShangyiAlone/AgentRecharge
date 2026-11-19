@@ -1,0 +1,37 @@
+{% extends 'store_base.html' %}
+{% block title %}AI 商品 · AgentRecharge{% endblock %}
+{% block content %}
+<section class="store-intro">
+  <p class="store-kicker">AgentRecharge / AI</p>
+  <h1 data-i18n="为你的 AI，找到合适的方案。">为你的 AI，找到合适的方案。</h1>
+  <p data-i18n="选择商品，了解服务，再开始充值。">选择商品，了解服务，再开始充值。</p>
+</section>
+<div class="store-layout">
+  <aside class="store-categories" aria-label="AI">
+    <p class="section-label" data-i18n="AI 类型">AI 类型</p>
+    <a class="{% if selected == 'all' %}category-current{% else %}category-link{% endif %}" href="/products" {% if selected == 'all' %}aria-current="page"{% endif %} data-i18n="全部商品">全部商品</a>
+    {% for platform in platforms %}<a class="{% if selected == platform %}category-current{% else %}category-link{% endif %}" href="/products?type={{ platform }}" {% if selected == platform %}aria-current="page"{% endif %}>{{ platform }}</a>{% endfor %}
+    <a class="store-redeem-link" href="/" data-i18n="已有卡密，前往兑换 →">已有卡密，前往兑换 →</a>
+  </aside>
+  <div class="store-results">
+    {% for group in groups %}
+    <section class="store-group" aria-labelledby="category-{{ group.platform }}">
+    <div class="store-section-heading"><h2 id="category-{{ group.platform }}">{{ group.platform }}</h2><span data-i18n="联系商家确认方案">联系商家确认方案</span></div>
+    <div class="product-grid">
+      {% for product in group.products %}
+      <article class="product-card">
+        <div class="product-art {% if product.platform == 'Gemini' %}gemini-art{% endif %}" aria-hidden="true"><span>{% if product.platform == 'Gemini' %}✦{% else %}G{% endif %}</span><small>{{ product.platform }}</small></div>
+        <div class="product-card-body">
+          <h3><a href="{{ product.detail_url }}" {% if product.is_service %}data-i18n="{{ product.name }}"{% endif %}>{{ product.name }}</a></h3>
+          <p class="product-description" {% if product.is_service %}data-i18n="{{ product.description }}"{% endif %}>{{ product.description }}</p>
+          <div class="product-card-bottom">{% if product.price_text %}<div class="product-price"><span>¥</span>{{ product.price_text }}</div>{% else %}<span class="quote-label" data-i18n="联系询价">联系询价</span>{% endif %}<a class="button secondary" href="{{ product.detail_url }}" data-i18n="查看详情 →">查看详情 →</a></div>
+          <button class="text-button" type="button" data-contact-open data-i18n="联系客服">联系客服</button>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    </section>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

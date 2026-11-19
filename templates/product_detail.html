@@ -1,0 +1,22 @@
+{% extends 'store_base.html' %}
+{% block title %}{{ product.name }} · AgentRecharge{% endblock %}
+{% block title_attributes %}{% endblock %}
+{% block content %}
+<a class="store-back" href="/products" data-i18n="← 返回商品列表">← 返回商品列表</a>
+<div class="product-detail">
+  <div class="product-art product-art-large {% if product.platform == 'Gemini' %}gemini-art{% endif %}" aria-hidden="true"><span>{% if product.platform == 'Gemini' %}✦{% else %}G{% endif %}</span><small>{{ product.platform }}</small></div>
+  <section class="product-summary">
+    <p class="section-label">{{ product.platform }}</p>
+    <h1 {% if product.is_service %}data-i18n="{{ product.name }}"{% endif %}>{{ product.name }}</h1>
+    <p class="product-detail-description" {% if product.is_service %}data-i18n="{{ product.description }}"{% endif %}>{{ product.description }}</p>
+    {% if product.price_text %}<div class="product-price detail-price"><span>¥</span>{{ product.price_text }}<small>CNY</small></div>{% else %}<p class="quote-label" data-i18n="方案与价格请联系客服确认。">方案与价格请联系客服确认。</p>{% endif %}
+    <button class="button full" type="button" data-contact-open data-i18n="联系商家办理 →">联系商家办理 →</button>
+    <a class="store-redeem-link" href="/" data-i18n="已有卡密，前往兑换 →">已有卡密，前往兑换 →</a>
+    <dl class="product-facts"><div><dt data-i18n="服务方式">服务方式</dt><dd data-i18n="联系商家，人工办理">联系商家，人工办理</dd></div><div><dt data-i18n="办理前确认">办理前确认</dt><dd data-i18n="会员方案、账号地区与价格">会员方案、账号地区与价格</dd></div></dl>
+  </section>
+</div>
+<section class="product-instructions">
+  <h2 data-i18n="购买与使用">购买与使用</h2>
+  <ol><li><h3 data-i18n="联系客服">联系客服</h3><p data-i18n="选择 QQ、Telegram 或 WhatsApp 联系商家。">选择 QQ、Telegram 或 WhatsApp 联系商家。</p></li><li><h3 data-i18n="确认服务内容">确认服务内容</h3><p data-i18n="与商家确认会员方案、账号地区、价格和办理时间。">与商家确认会员方案、账号地区、价格和办理时间。</p></li><li><h3 data-i18n="人工办理">人工办理</h3><p data-i18n="按双方确认的方式办理，处理结果由商家告知。">按双方确认的方式办理，处理结果由商家告知。</p></li></ol>
+</section>
+{% endblock %}
