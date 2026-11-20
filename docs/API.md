@@ -9,7 +9,7 @@
 | `/api/session` | GET：CSRF、公开客服文字、当前后台身份（如有） |
 | `/api/redemption/verify` | POST：`code`，验证未使用卡密，浏览器获得 10 分钟提交许可 |
 | `/api/redemption/preview` | POST：`session_json`，需要上述许可，返回邮箱/账户 ID/套餐/登录类型；不存储、不消耗卡密、不向官方发请求 |
-| `/api/redemption/submit` | POST：`session_json`、`consent:true`、UUID `request_key`；核销并建单，返回脱敏结果 |
+| `/api/redemption/submit` | POST：`session_json`、`consent:true`、UUID `request_key`、选填 `billing_region`（客户自填，最多 80 字）。核销并建单，返回脱敏结果。账单地区仅在管理员订单资料中返回 |
 | `/api/redemption/state` | GET：本浏览器的已验证卡或订单状态，无 Session 凭证 |
 | `/api/redemption/reset` | POST：清除此浏览器的卡密许可与查询入口 |
 
