@@ -17,20 +17,6 @@ from .models import BrowserAgent, RedeemCard, RedemptionOrder
 from .security import Problem, cents_field, digest, password_field, text_field, throttle, verify_totp
 from .views import endpoint, ip, page_json
 
-# Public links from the ChatGPT pricing page. The card preserves the purchased
-# plan name even if the product is later renamed in the catalog.
-CHATGPT_PRO_UPGRADE = 'https://chatgpt.com/?default_tab=personal&highlight_plan=pro&ifpazk=1k0d2'
-CHATGPT_PRODUCT_UPGRADES = {
-    'ChatGPT Go 月度充值': ('ChatGPT Go', 'https://chatgpt.com/explore/go'),
-    'ChatGPT Plus 月度充值': (
-        'ChatGPT Plus', 'https://chatgpt.com/?default_tab=personal&highlight_plan=plus&ifpazk=ioaj',
-    ),
-    'ChatGPT Pro 100 月度充值': ('ChatGPT Pro 100', CHATGPT_PRO_UPGRADE),
-    'ChatGPT Pro 200 月度充值': ('ChatGPT Pro 200', CHATGPT_PRO_UPGRADE),
-    'ChatGPT Pro 500 月度充值': ('ChatGPT Pro 500', CHATGPT_PRO_UPGRADE),
-}
-
-
 @require_GET
 @ensure_csrf_cookie
 def index(request):
@@ -169,19 +155,10 @@ def revoke(request, data, pk):
     service.revoke_card(request.user, pk)
     return {'ok': True}
 
-def operator_order(order, actor):
-    result = service.order_json(order, True)
-    target = CHATGPT_PRODUCT_UPGRADES.get(order.card.plan)
-    if target and order.status in service.OPEN_ORDER_STATUSES and order.assigned_to_id in (None, actor.pk):
-        plan, url = target
-        result['official_upgrade'] = {'plan': plan, 'url': url}
-    return result
-
-
 @endpoint(['GET'], staff=True)
 def detail(request, data, pk):
     order = RedemptionOrder.objects.select_related('card', 'assigned_to').get(pk=pk)
-    return {'order': operator_order(order, request.user), 'agent_connected': service.active_agents(request.user).exists()}
+    return {'order': service.order_json(order, True), 'agent_connected': service.active_agents(request.user).exists()}
 
 @endpoint(['GET'], staff=True)
 def order_address(request, data, pk):
@@ -191,8 +168,7 @@ def order_address(request, data, pk):
 
 @endpoint(['POST'], staff=True)
 def transition(request, data, pk):
-    order = service.change_order(request.user, pk, data)
-    return {'order': operator_order(order, request.user)}
+    return {'order': service.order_json(service.change_order(request.user, pk, data), True)}
 
 @endpoint(['POST'], staff=True)
 def batch_close(request, data):

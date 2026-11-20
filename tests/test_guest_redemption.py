@@ -260,37 +260,6 @@ class GuestTests(TestCase):
         self.create_order();self.post('redemption/reset',{})
         self.assertEqual(self.client.get('/api/redemption/state').json(),{})
 
-    def test_detail_links_to_the_official_upgrade_for_the_purchased_plan(self):
-        order, _ = self.create_order()
-        operator = self.ops_client()
-        endpoint = f'/api/ops/orders/{order.pk}'
-        initial = operator.get(endpoint).json()['order']
-        self.assertNotIn('official_upgrade', initial)
-
-        for tier, url_start in (
-            ('Go', 'https://chatgpt.com/explore/go'),
-            ('Plus', 'https://chatgpt.com/?default_tab=personal&highlight_plan=plus'),
-            ('Pro 100', 'https://chatgpt.com/?default_tab=personal&highlight_plan=pro'),
-            ('Pro 200', 'https://chatgpt.com/?default_tab=personal&highlight_plan=pro'),
-            ('Pro 500', 'https://chatgpt.com/?default_tab=personal&highlight_plan=pro'),
-        ):
-            with self.subTest(tier=tier):
-                RedeemCard.objects.filter(pk=order.card_id).update(plan=f'ChatGPT {tier} 月度充值')
-                result = operator.get(endpoint).json()['order']['official_upgrade']
-                self.assertEqual(result['plan'], f'ChatGPT {tier}')
-                self.assertTrue(result['url'].startswith(url_start))
-                self.assertNotIn(str(order.pk), result['url'])
-                self.assertNotIn('friend@example.com', result['url'])
-
-        self.assertNotIn('official_upgrade', self.client.get('/api/redemption/state').json()['order'])
-        start = self.post(f'ops/orders/{order.pk}/transition',
-                          {'action': 'start', 'version': 0, 'confirmed': True}, operator)
-        self.assertEqual(start.json()['order']['official_upgrade']['plan'], 'ChatGPT Pro 500')
-        other = self.ops_client(self.other)
-        self.assertNotIn('official_upgrade', other.get(endpoint).json()['order'])
-        RedemptionOrder.objects.filter(pk=order.pk).update(status='closed')
-        self.assertNotIn('official_upgrade', operator.get(endpoint).json()['order'])
-
     def test_full_operator_flow_and_cleanup(self):
         order,_=self.create_order()
         c=self.ops_client()
