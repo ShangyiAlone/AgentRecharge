@@ -53,7 +53,7 @@
     if (!result.address_qr) qr.removeAttribute('src');
     message.textContent = I18N.t(states[result.status]);
     confirm.hidden = !['awaiting', 'expired', 'mismatch', 'checking'].includes(result.status);
-    $('usdt-new-order').hidden = !['expired', 'mismatch', 'sent'].includes(result.status);
+    $('usdt-order-actions').hidden = !['expired', 'mismatch', 'sent'].includes(result.status);
     if (result.address_qr || ['awaiting', 'checking', 'mail_pending'].includes(result.status)) schedule();
   }
 

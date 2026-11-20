@@ -58,7 +58,10 @@
       <p data-i18n="请按指定网络和金额单笔转账，随后提交 TxID。确认到账后，卡密会通过邮件发送。">请按指定网络和金额单笔转账，随后提交 TxID。确认到账后，卡密会通过邮件发送。</p>
       <button class="button" data-i18n="提交交易哈希">提交交易哈希</button>
     </form>
-    <button class="button secondary" id="usdt-new-order" hidden data-i18n="创建新订单">创建新订单</button>
+    <div class="usdt-order-actions" id="usdt-order-actions" hidden>
+      <a class="button" href="{% url 'redeem' %}" data-i18n="兑换卡密">兑换卡密</a>
+      <button type="button" class="button secondary" id="usdt-new-order" data-i18n="创建新订单">创建新订单</button>
+    </div>
   </div>
   <p id="usdt-message" role="status"></p>
 </section>

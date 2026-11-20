@@ -38,6 +38,8 @@
 .usdt-payment-details .usdt-amount-warning { margin: 8px 0 0; color: #a52a25; font-size: 13px; font-weight: 600; }
 #usdt-amount { font-size: clamp(18px, 4vw, 29px); font-variant-numeric: tabular-nums; }
 #usdt-copy-address { margin-bottom: 16px; }
+.usdt-order-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.usdt-order-actions[hidden] { display: none; }
 
 
 .product-actions {
