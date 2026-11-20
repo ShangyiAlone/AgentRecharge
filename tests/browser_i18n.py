@@ -52,7 +52,6 @@ def fixture_page(browser, language, locale, admin=False):
         elif path == '/api/redemption/preview': result = {'account': account}
         elif path == '/api/redemption/submit':
             assert payload['session_json'] == SESSION and payload['consent'] is True
-            assert payload['billing_region'] == 'Japan'
             data['receipt'] = True
             result = {'order': order}
         elif path == '/api/admin/login':
@@ -151,14 +150,12 @@ with sync_playwright() as p:
         page.locator('#card-form [type=submit]').click()
         page.locator('#session-json').wait_for()
         page.locator('#session-json').fill(SESSION)
-        page.locator('[name=billing_region]').fill('Japan')
         page.locator('[data-action=parse]').click()
         page.locator('[name=consent]').check()
         no_chinese(page, '#app', language)
         next_language = LANGUAGES[(LANGUAGES.index(language) + 1) % len(LANGUAGES)]
         page.locator('#language-select').select_option(next_language)
         assert page.locator('#session-json').input_value() == SESSION
-        assert page.locator('[name=billing_region]').input_value() == 'Japan'
         assert page.locator('[name=consent]').is_checked()
         expect(page.locator('#submit-session')).to_be_enabled()
         assert page.evaluate('Object.keys(localStorage)') == ['agentrecharge-language']
@@ -215,10 +212,8 @@ with sync_playwright() as p:
         page.locator('[data-action=close]').last.click()
         expect(page.locator('#language-select')).to_be_enabled()
         data['bad_address'] = True
-        order['billing_region'] = 'Japan'
         page.locator('#admin-nav [data-section=orders]').click()
         page.locator('[data-action=order]').click()
-        expect(page.get_by_text('Japan', exact=True)).to_be_visible()
         page.locator('[data-action=retry-address]').wait_for()
         page.locator('#language-select').select_option(next_language)
         expected_error = page.evaluate('I18N.t("地址暂时获取失败，请稍后重试。")')

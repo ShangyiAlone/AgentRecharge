@@ -87,7 +87,6 @@ def order_json(order, operator=False):
         accounted = order.status == 'succeeded' and bool(order.cost_cents) and len(order.payment_reference or '') >= 6
         result.update(face_cents=order.card.face_cents, version=order.version,
                       login_mode=order.login_mode, plan_type=order.plan_type,
-                      billing_region=order.billing_region,
                       credential_available=bool(order.session_encrypted and order.credential_expires_at > timezone.now()),
                       credential_expires_at=order.credential_expires_at.isoformat(),
                       browser_status=order.browser_status, identity_verified=bool(order.browser_verified_at),
@@ -128,10 +127,6 @@ def verify_card(code):
 def submit_session(card_id, data):
     if data.get('consent') is not True:
         raise Problem('请确认账户归属并同意将会话用于本次人工充值。')
-    try:
-        billing_region = text_field(data, 'billing_region', minimum=0, maximum=80) if 'billing_region' in data else ''
-    except Problem:
-        raise Problem('账单国家或地区格式不正确，最多 80 字。') from None
     bundle = parse_session(data.get('session_json'))
     key = request_uuid(data)
     card = RedeemCard.objects.select_for_update().get(pk=card_id)
@@ -155,8 +150,7 @@ def submit_session(card_id, data):
     expires = min(parse_datetime(bundle['expires']), timezone.now() + timedelta(hours=settings.REDEMPTION_SESSION_HOURS))
     order = RedemptionOrder.objects.create(card=card, request_key=key, email_encrypted=encrypt(bundle['email']),
         identity_digest=identity, session_encrypted=encrypt(json.dumps(bundle)), credential_expires_at=expires,
-        login_mode='cookie' if bundle.get('sessionToken') else 'access_token', plan_type=bundle['plan_type'],
-        billing_region=billing_region)
+        login_mode='cookie' if bundle.get('sessionToken') else 'access_token', plan_type=bundle['plan_type'])
     audit(None, 'guest.redeemed', order, card=str(card.pk))
     return order
 

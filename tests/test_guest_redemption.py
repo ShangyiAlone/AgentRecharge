@@ -82,27 +82,6 @@ class GuestTests(TestCase):
         self.assertEqual(self.client.get('/api/redemption/state').json(),{})
         self.assertIn('csrf',self.client.get('/api/session').json())
 
-    def test_billing_region_is_optional_and_only_returned_to_operators(self):
-        order, _ = self.create_order()
-        operator = self.ops_client()
-        self.assertEqual(operator.get(f'/api/ops/orders/{order.pk}').json()['order']['billing_region'], '')
-
-        card, code = self.card()
-        self.post('redemption/verify', {'code': code})
-        payload = self.payload()
-        invalid = self.post('redemption/submit', {**payload, 'billing_region': 'A' * 81})
-        self.assertEqual(invalid.status_code, 400)
-        card.refresh_from_db()
-        self.assertEqual(card.status, 'active')
-
-        response = self.post('redemption/submit', {**payload, 'billing_region': ' 日本 '})
-        self.assertEqual(response.status_code, 200)
-        public_order = response.json()['order']
-        self.assertNotIn('billing_region', public_order)
-        self.assertNotIn('billing_region', self.client.get('/api/redemption/state').json()['order'])
-        detail = operator.get(f"/api/ops/orders/{public_order['id']}")
-        self.assertEqual(detail.json()['order']['billing_region'], '日本')
-
     def test_admin_page_noindex_and_mfa_protected(self):
         self.assertEqual(self.client.get('/admin')['X-Robots-Tag'],'noindex, nofollow, noarchive')
         self.assertEqual(self.client.get('/api/ops/dashboard').status_code,401)
