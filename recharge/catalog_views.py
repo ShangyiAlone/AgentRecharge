@@ -13,6 +13,12 @@ from .usdt import networks
 COVERS = {'GPT': 'chatgpt.webp', 'Gemini': 'gemini.png', 'Claude Code': 'claude.webp'}
 CATALOG_PLATFORMS = tuple(COVERS)
 SERVICE_SLUGS = {platform.lower().replace(' ', '-'): platform for platform in CATALOG_PLATFORMS}
+USDT_NETWORK_LABELS = {
+    'tron': 'TRON (TRC-20)',
+    'tron-shasta': 'TRON (TRC-20)',
+    'bsc': 'BSC (BEP-20)',
+    'bsc-testnet': 'BSC (BEP-20)',
+}
 
 
 def available_products():
@@ -44,10 +50,12 @@ def catalog(request):
 @require_GET
 def detail(request, pk):
     product = display_price(get_object_or_404(available_products(), pk=pk))
+    usdt_network_labels = []
+    if product.platform == 'GPT' and product.usdt_cents and product.sale_cents <= settings.MAX_ORDER_CENTS:
+        usdt_network_labels = [USDT_NETWORK_LABELS[network] for network in networks()]
     return render(request, 'product_detail.html', {
         'product': product,
-        'usdt_available': (product.platform == 'GPT' and product.usdt_cents
-                           and product.sale_cents <= settings.MAX_ORDER_CENTS and networks()),
+        'usdt_network_labels': usdt_network_labels,
     })
 
 

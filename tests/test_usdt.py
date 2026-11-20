@@ -58,6 +58,16 @@ class CheckoutTests(TestCase):
         BlockedIP.objects.create(address='127.0.0.1', reason='synthetic')
         self.assertEqual(self.quote('tron-shasta').status_code, 403)
 
+    def test_product_labels_show_only_enabled_payment_networks(self):
+        url = f'/products/{self.product.pk}'
+        detail = self.client.get(url)
+        self.assertContains(detail, 'TRON (TRC-20)')
+        self.assertContains(detail, 'BSC (BEP-20)')
+        with override_settings(BSC_RPC_URL=''):
+            detail = self.client.get(url)
+            self.assertContains(detail, 'TRON (TRC-20)')
+            self.assertNotContains(detail, 'BSC (BEP-20)')
+
     def test_quote_is_unique_and_private_and_requires_csrf(self):
         self.assertContains(self.client.get(f'/products/{self.product.pk}/usdt'), 'BNB Smart Chain (Testnet)')
         self.assertEqual(self.quote('tron-shasta', Client(enforce_csrf_checks=True)).status_code, 403)

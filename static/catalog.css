@@ -103,6 +103,14 @@
   transform: skewY(-32deg);
 }
 .product-action-arrow { direction: ltr; font-size: 18px; }
+.product-action-label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.product-action-network {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #ffffff24;
+  font-size: 11px;
+  white-space: nowrap;
+}
 [dir="rtl"] .product-action-arrow { transform: scaleX(-1); }
 .product-actions .store-redeem-link {
   justify-self: center;
