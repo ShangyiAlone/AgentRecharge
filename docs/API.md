@@ -13,7 +13,7 @@
 | `/api/redemption/state` | GET：本浏览器的已验证卡或订单状态，无 Session 凭证 |
 | `/api/redemption/reset` | POST：清除此浏览器的卡密许可与查询入口 |
 
-提交时可从 Session JSON 顶层读取「卖号工具」夹带的元数据：文本值 `country`、`region`、`area`，以及合法 IP 格式的 `ip` 和可打印文本 `ua`。有效值只在管理员订单资料的 `session_regions` 中返回，供参考。历史订单或缺少这些字段的订单返回空对象。
+提交时可从 Session JSON 提取登录环境元数据：优先读官方自带的 `statsigContext`（`ip`、`userAgent`、`country`、`region`、`regionCode`，记录获取该 Session 时的真实环境），缺失的字段由「卖号工具」夹带的顶层 `ip`/`ua`/`country`/`region`/`area` 补齐。有效值只在管理员订单资料的 `session_regions` 中返回，供参考。历史订单或缺少这些字段的订单返回空对象。粘贴内容前后夹带的非 JSON 文本（如翻译插件输出）会被自动忽略。
 
 JSON 需包含 `user.email`、UUID `account.id`、有效格式 `accessToken`、未来且带时区的 `expires`。可选 `sessionToken` 是网页登录 Cookie，不能用 accessToken 代替。只解析格式，不认证签名或令牌有效性。Cookie 与必要元数据在最终提交后加密保存，accessToken 不保存。
 

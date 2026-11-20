@@ -22,13 +22,50 @@ OPEN_ORDER_STATUSES = ('queued', 'processing')
 MAX_BATCH_CLOSE = 200
 
 
+def extract_json_object(raw):
+    """Return the first balanced JSON object in raw, ignoring surrounding text."""
+    start = raw.find('{')
+    if start < 0:
+        return None
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(raw)):
+        char = raw[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == '\\':
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char == '{':
+            depth += 1
+        elif char == '}':
+            depth -= 1
+            if depth == 0:
+                return raw[start:index + 1]
+    return None
+
+
 def parse_session(raw):
     if not isinstance(raw, str) or not 2 <= len(raw.encode('utf-8')) <= 131072:
         raise Problem('请粘贴完整 Session JSON，大小不得超过 128KB。')
     try:
         data = json.loads(raw)
     except (ValueError, RecursionError):
-        raise Problem('Session JSON 无法解析，请确认复制了完整内容。')
+        data = None
+    if not isinstance(data, dict):
+        # 客户粘贴的内容常夹带翻译插件等前后缀文本，尝试提取首个完整 JSON 对象。
+        extracted = extract_json_object(raw) if isinstance(raw, str) else None
+        try:
+            data = json.loads(extracted) if extracted else None
+        except (ValueError, RecursionError):
+            data = None
+        if not isinstance(data, dict):
+            raise Problem('Session JSON 无法解析，请确认复制了完整内容。')
     if not isinstance(data, dict):
         raise Problem('Session 必须是 JSON 对象。')
     user, account = data.get('user'), data.get('account')
@@ -80,6 +117,26 @@ def parse_session(raw):
         agent = agent.strip()
         if 1 <= len(agent) <= 200 and agent.isprintable():
             regions['ua'] = agent
+    # 官方 Session 的 statsigContext 记录了获取该 Session 时的登录环境，比顶层夹带字段更可信，优先采用。
+    context = data.get('statsigContext')
+    if isinstance(context, dict):
+        for field, key in (('country', 'country'), ('region', 'region'), ('area', 'regionCode')):
+            value = context.get(key)
+            if isinstance(value, str):
+                value = value.strip()
+                if 1 <= len(value) <= 80 and value.isprintable():
+                    regions[field] = value
+        address = context.get('ip')
+        if isinstance(address, str):
+            try:
+                regions['ip'] = str(ipaddress.ip_address(address.strip()))
+            except ValueError:
+                pass
+        agent = context.get('userAgent')
+        if isinstance(agent, str):
+            agent = agent.strip()
+            if 1 <= len(agent) <= 200 and agent.isprintable():
+                regions['ua'] = agent
     bundle['session_regions'] = regions
     if cookie:
         bundle['sessionToken'] = cookie

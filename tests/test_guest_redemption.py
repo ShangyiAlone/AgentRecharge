@@ -118,6 +118,39 @@ class GuestTests(TestCase):
         session = example_session() | {'ip': ' 61.245.11.124 ', 'ua': 'Bad\x0bUA'}
         self.assertEqual(svc.parse_session(json.dumps(session))['session_regions'], {'ip': '61.245.11.124'})
 
+    def test_statsig_context_provides_session_regions(self):
+        context = {'locale': 'en-US', 'userAgent': 'Mozilla/5.0 Example Edg/157', 'ip': '61.245.11.124',
+                   'country': 'PH', 'region': 'National Capital Region', 'regionCode': '00',
+                   'deviceId': 'synthetic-device', 'adsSegmentId': 7203}
+        session = example_session() | {'statsigContext': context}
+        self.assertEqual(svc.parse_session(json.dumps(session))['session_regions'],
+                         {'country': 'PH', 'region': 'National Capital Region', 'area': '00',
+                          'ip': '61.245.11.124', 'ua': 'Mozilla/5.0 Example Edg/157'})
+
+    def test_statsig_context_overrides_top_level_metadata(self):
+        context = {'ip': '61.245.11.124', 'country': 'PH'}
+        session = example_session() | {'ip': '192.0.2.1', 'country': 'CN', 'region': 'Guangdong',
+                                       'statsigContext': context}
+        self.assertEqual(svc.parse_session(json.dumps(session))['session_regions'],
+                         {'country': 'PH', 'region': 'Guangdong', 'ip': '61.245.11.124'})
+
+    def test_malformed_statsig_context_is_ignored(self):
+        for context in ('text', 42, [], {'ip': 'bad-ip'}, {'userAgent': 'x' * 201},
+                        {'country': {'code': 'PH'}}, {'regionCode': 'A' * 81}):
+            with self.subTest(context=context):
+                session = example_session() | {'statsigContext': context}
+                self.assertEqual(svc.parse_session(json.dumps(session))['session_regions'], {})
+
+    def test_surrounding_text_is_tolerated(self):
+        session = json.dumps(example_session())
+        for raw in ['QY Translate页面翻译\n' + session, session + '\nQY Translate页面翻译',
+                    '复制内容如下：' + session + '以上。']:
+            with self.subTest(raw=raw[:20]):
+                bundle = svc.parse_session(raw)
+                self.assertEqual(bundle['email'], 'friend@example.com')
+        with self.assertRaises(Problem):
+            svc.parse_session('no json here at all')
+
     @patch('recharge.guest_views.lookup_ip')
     def test_geoip_requires_current_admin_and_existing_order(self, lookup):
         order, _ = self.create_order()
