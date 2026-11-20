@@ -24,14 +24,31 @@
     <button class="button" data-i18n="生成收款订单">生成收款订单</button>
   </form>
   <div id="usdt-order" hidden>
-    <dl class="product-facts">
-      <div><dt data-i18n="付款网络">付款网络</dt><dd id="usdt-network"></dd></div>
-      <div><dt data-i18n="到账金额">到账金额</dt><dd id="usdt-amount" dir="ltr"></dd></div>
-      <div><dt data-i18n="转账截止时间">转账截止时间</dt><dd id="usdt-expiry"></dd></div>
-      <div><dt data-i18n="订单编号">订单编号</dt><dd id="usdt-id" dir="ltr"></dd></div>
-    </dl>
-    <p><label class="field"><span data-i18n="收款地址">收款地址</span><input id="usdt-address" readonly dir="ltr"></label></p>
-    <p><label class="field"><span data-i18n="代币合约">代币合约</span><input id="usdt-contract" readonly dir="ltr"></label></p>
+    <div class="usdt-payment">
+      <figure id="usdt-scan" class="usdt-scan" hidden>
+        <img id="usdt-qr" width="208" height="208" alt="" aria-labelledby="usdt-scan-caption">
+        <figcaption id="usdt-scan-caption" data-i18n="用钱包扫描收款地址">用钱包扫描收款地址</figcaption>
+      </figure>
+      <div class="usdt-payment-details">
+        <p data-i18n="到账金额">到账金额</p>
+        <div class="usdt-copy-row">
+          <strong id="usdt-amount" dir="ltr"></strong>
+          <button type="button" class="button small secondary" id="usdt-copy-amount" data-i18n="复制金额">复制金额</button>
+        </div>
+        <dl class="product-facts">
+          <div><dt data-i18n="付款网络">付款网络</dt><dd id="usdt-network"></dd></div>
+          <div><dt data-i18n="转账截止时间">转账截止时间</dt><dd id="usdt-expiry"></dd></div>
+          <div><dt data-i18n="订单编号">订单编号</dt><dd id="usdt-id" dir="ltr"></dd></div>
+        </dl>
+        <p id="usdt-scan-help" data-i18n="扫码后，请在钱包选择页面所示的网络和 USDT，并输入精确金额。">扫码后，请在钱包选择页面所示的网络和 USDT，并输入精确金额。</p>
+      </div>
+    </div>
+    <label class="field"><span data-i18n="收款地址">收款地址</span>
+      <input id="usdt-address" readonly dir="ltr">
+    </label>
+    <button type="button" class="button small secondary" id="usdt-copy-address" data-i18n="复制地址">复制地址</button>
+    <label class="field"><span data-i18n="代币合约">代币合约</span><input id="usdt-contract" readonly dir="ltr"></label>
+    <p id="usdt-copy-status" role="status"></p>
     <form id="usdt-confirm">
       <label class="field"><span data-i18n="交易哈希（TxID）">交易哈希（TxID）</span>
         <input name="txid" maxlength="66" required autocomplete="off" spellcheck="false" dir="ltr">

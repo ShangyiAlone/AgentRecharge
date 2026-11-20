@@ -17,6 +17,7 @@
   };
   let csrf;
   let order;
+  let amount;
   let timer;
 
   async function api(path, data) {
@@ -34,19 +35,24 @@
 
   function show(result) {
     order = result.id;
+    amount = result.amount;
     try { sessionStorage.setItem(storageKey, order); } catch {}
     quote.hidden = true;
     $('usdt-order').hidden = false;
     $('usdt-network').textContent = result.network;
-    $('usdt-amount').textContent = result.amount + ' USDT';
+    $('usdt-amount').textContent = amount + ' USDT';
     $('usdt-id').textContent = result.id;
     $('usdt-expiry').textContent = new Date(result.expires_at).toLocaleString(I18N.locale);
     $('usdt-address').value = result.address;
     $('usdt-contract').value = result.contract;
+    const qr = $('usdt-qr');
+    $('usdt-scan').hidden = $('usdt-scan-help').hidden = !result.address_qr;
+    if (result.address_qr && qr.getAttribute('src') !== result.address_qr) qr.src = result.address_qr;
+    if (!result.address_qr) qr.removeAttribute('src');
     message.textContent = I18N.t(states[result.status]);
     confirm.hidden = !['awaiting', 'expired', 'mismatch', 'checking'].includes(result.status);
     $('usdt-new-order').hidden = !['expired', 'mismatch', 'sent'].includes(result.status);
-    if (['awaiting', 'checking', 'mail_pending'].includes(result.status)) schedule();
+    if (result.address_qr || ['awaiting', 'checking', 'mail_pending'].includes(result.status)) schedule();
   }
 
   function schedule() {
@@ -87,7 +93,22 @@
     quote.reset();
     quote.hidden = false;
     message.textContent = '';
+    $('usdt-copy-status').textContent = '';
   });
+
+  function bindCopy(button, value) {
+    $(button).addEventListener('click', async () => {
+      const feedback = $('usdt-copy-status');
+      try {
+        await navigator.clipboard.writeText(value());
+        feedback.textContent = I18N.t('已复制。');
+      } catch {
+        feedback.textContent = I18N.t('复制失败，请手动复制。');
+      }
+    });
+  }
+  bindCopy('usdt-copy-amount', () => amount);
+  bindCopy('usdt-copy-address', () => $('usdt-address').value);
 
   api('/api/session').then(async session => {
     csrf = session.csrf;

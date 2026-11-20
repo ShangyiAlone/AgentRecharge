@@ -5,3 +5,4 @@ gunicorn>=27.0.1,<28
 psycopg[binary]>=3.2,<4
 whitenoise>=6.9,<7
 dj-database-url>=3,<4
+segno>=1.6.6,<2

@@ -1,3 +1,4 @@
+from base64 import b64decode
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -65,6 +66,19 @@ class CheckoutTests(TestCase):
         self.assertNotEqual(first['amount'], second['amount'])
         self.assertEqual(Client().get(f'/api/usdt/orders/{first["id"]}').status_code, 404)
         self.assertNotIn('qa@example.test', USDTCheckout.objects.get(pk=first['id']).email_encrypted)
+
+    def test_active_order_exposes_address_qr_until_expiry_or_confirmation(self):
+        for network in ('tron-shasta', 'bsc-testnet'):
+            with self.subTest(network=network):
+                quote = self.quote(network).json()
+                self.assertTrue(quote['address_qr'].startswith('data:image/png;base64,'))
+                self.assertTrue(b64decode(quote['address_qr'].split(',', 1)[1]).startswith(b'\x89PNG\r\n\x1a\n'))
+                order = USDTCheckout.objects.get(pk=quote['id'])
+                route = f'/api/usdt/orders/{order.pk}'
+                self.assertEqual(self.client.get(route).json()['address_qr'], quote['address_qr'])
+                self.assertIsNone(self.queue(order).json()['address_qr'])
+                USDTCheckout.objects.filter(pk=order.pk).update(candidate_txid='', expires_at=timezone.now())
+                self.assertIsNone(self.client.get(route).json()['address_qr'])
 
     def test_tron_checks_amount_contract_and_window_then_retries_same_email(self):
         order = USDTCheckout.objects.get(pk=self.quote('tron-shasta').json()['id'])

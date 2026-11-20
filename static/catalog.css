@@ -15,3 +15,24 @@
 .product-art{aspect-ratio:16/9;background:#fff;overflow:hidden}
 .product-art img{display:block;width:100%;height:100%;object-fit:contain}
 .product-art-large{border-radius:18px;border:1px solid var(--border)}
+
+.usdt-payment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: clamp(20px, 4vw, 36px);
+  padding: clamp(16px, 4vw, 30px);
+  margin: 22px 0 26px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface, #faf9f6);
+}
+.usdt-scan { flex: 0 1 208px; margin: 0 auto; text-align: center; }
+.usdt-scan img { display: block; width: 100%; height: auto; background: #fff; border-radius: 8px; }
+.usdt-scan figcaption { margin-top: 8px; font-size: 13px; font-weight: 600; }
+.usdt-payment-details { flex: 1 1 260px; min-width: 0; }
+.usdt-payment-details .product-facts { margin-top: 14px; padding-top: 8px; }
+.usdt-payment-details .product-facts dd { min-width: 0; overflow-wrap: anywhere; }
+.usdt-copy-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+#usdt-amount { font-size: clamp(18px, 4vw, 29px); font-variant-numeric: tabular-nums; }
+#usdt-copy-address { margin-bottom: 16px; }

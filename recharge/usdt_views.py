@@ -1,5 +1,10 @@
 import re
+from base64 import b64encode
 from datetime import timedelta
+from functools import lru_cache
+from io import BytesIO
+
+import segno
 
 from django.conf import settings
 from django.core.validators import validate_email
@@ -60,7 +65,15 @@ def create(request, data, pk):
     return state_json(order)
 
 
+@lru_cache(maxsize=32)
+def address_qr(address):
+    image = BytesIO()
+    segno.make_qr(address, error='m').save(image, kind='png', scale=8, border=4, light='white')
+    return 'data:image/png;base64,' + b64encode(image.getvalue()).decode('ascii')
+
+
 def state_json(order):
+    before_deadline = order.expires_at > timezone.now()
     if order.mail_id:
         status = 'sent'
     elif order.txid:
@@ -69,7 +82,7 @@ def state_json(order):
         status = 'mismatch'
     elif order.candidate_txid:
         status = 'checking'
-    elif order.expires_at < timezone.now():
+    elif not before_deadline:
         status = 'expired'
     else:
         status = 'awaiting'
@@ -78,6 +91,9 @@ def state_json(order):
         'id': str(order.pk), 'expires_at': order.expires_at, 'status': status,
         'network': NETWORK_LABELS[order.network], 'address': order.address,
         'contract': order.contract, 'amount': f'{units}.{fraction:06d}',
+        'address_qr': address_qr(order.address) if (
+            before_deadline and status in ('awaiting', 'mismatch') and order.network in networks()
+        ) else None,
     }
 
 
