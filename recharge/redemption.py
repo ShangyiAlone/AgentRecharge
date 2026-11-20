@@ -102,7 +102,7 @@ def generate_card(actor, data):
     key = request_uuid(data)
     if RedeemCard.objects.filter(issue_key=key).exists():
         raise Problem('此生成请求已完成。明文只显示一次，丢失后请作废旧卡再生成。', 409)
-    plan = text_field(data, 'plan', 2, 80)
+    plan = text_field(data, 'plan', maximum=80)
     value = cents_field(data, 'face_cents')
     days = data.get('valid_days', 30)
     if type(days) is not int or not 1 <= days <= 365:

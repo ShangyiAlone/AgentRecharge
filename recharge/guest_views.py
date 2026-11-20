@@ -1,6 +1,7 @@
 import time
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
+from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.db.models.functions import Length
 from django.middleware.csrf import get_token
@@ -11,8 +12,9 @@ from django.views.decorators.debug import sensitive_variables
 from django.views.decorators.http import require_GET
 from . import redemption as service
 from .address_source import fetch_ohio_address
+from .catalog_views import available_products
 from .models import BrowserAgent, RedeemCard, RedemptionOrder
-from .security import Problem, digest, password_field, text_field, throttle, verify_totp
+from .security import Problem, cents_field, digest, password_field, text_field, throttle, verify_totp
 from .views import endpoint, ip, page_json
 
 # Public links from the ChatGPT pricing page. The card preserves the purchased
@@ -144,10 +146,22 @@ def dashboard(request, data):
                       'profit_cents': sums['sales'] - sums['costs'],
                       'unrecorded': sums['completed'] - sums['recorded']}}
 
-@endpoint(['POST'], staff=True)
+@endpoint(['GET', 'POST'], staff=True)
 def generate(request, data):
+    products = available_products().filter(platform='GPT', sale_cents__lte=settings.MAX_ORDER_CENTS)
+    if request.method == 'GET':
+        return {'items': list(products.values('id', 'name', 'sale_cents'))}
     throttle('card_generate', str(request.user.pk), 60, 600)
-    card, raw = service.generate_card(request.user, data)
+    product_id = service.request_uuid(data, 'product_id')
+    expected_price = cents_field(data, 'sale_cents')
+    with transaction.atomic():
+        product = products.select_for_update().filter(pk=product_id).first()
+        if not product or product.sale_cents != expected_price:
+            raise Problem('商品或价格已变更，请重新打开生成卡密页面。', 409)
+        card, raw = service.generate_card(request.user, {
+            'plan': product.name, 'face_cents': product.sale_cents,
+            'valid_days': data.get('valid_days', 30), 'request_key': data.get('request_key'),
+        })
     return {'card': service.card_json(card), 'code': raw}
 
 @endpoint(['POST'], staff=True)

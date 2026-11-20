@@ -194,7 +194,28 @@ async function action(el){const a=el.dataset.action;
  if(a==='retry-address'){await loadAddress(state.detail.id);return;}
  if(a==='copy-address'){const address=state.addresses[state.detail.id]?.address;if(address){try{await navigator.clipboard.writeText(html`${address.street}\n${address.city}, ${address.state} ${address.postal_code}`);notify(t('地址已复制。'));}catch{notify(t('复制失败，请手动选中地址复制。'),true);}}return;}
  if(a==='refresh-detail'){await loadOrder(state.detail.id);return;}
- if(a==='generate'){modal(t('生成一张充值卡'),t('卡密不绑定网站账号，持有卡密的人可以提交一次充值。'),html`<form id="generate-form">${field(t('充值方案'),'plan',t('例如：ChatGPT Plus 月卡'))}${field(t('人民币面值（元）'),'face',t('填写真实约定金额'))}${field(t('卡密有效期（天）'),'days',t('1–365 天'),'number')}<div data-error></div><button class="button full" type="submit">生成卡密</button></form>`);$('#generate-form').elements.plan.value=t('ChatGPT Plus 月卡');$('#generate-form').elements.days.value='30';return;}
+ if(a==='generate'){
+  const {items}=await api('ops/cards/generate');
+  const title=t('生成一张充值卡');
+  const description=t('卡密不绑定网站账号，持有卡密的人可以提交一次充值。');
+  if(!items.length){modal(title,description,html`<p class="notice">暂无可生成卡密的上架商品。</p>`);return;}
+  modal(title,description,html`<form id="generate-form">
+   <label class="field"><span>充值方案</span><select name="product_id" required>
+    <option value="">选择上架商品</option>
+    ${items.map(product=>html`<option value="${esc(product.id)}" data-price="${esc(product.sale_cents)}">${esc(product.name)} · ${esc(money(product.sale_cents))}</option>`).join('')}
+   </select></label>
+   <label class="field"><span>人民币面值（元）</span><input name="face" readonly></label>
+   ${field(t('卡密有效期（天）'),'days',t('1–365 天'),'number')}
+   <div data-error></div><button class="button full" type="submit" disabled>生成卡密</button></form>`);
+  const form=$('#generate-form'),select=form.elements.product_id;
+  form.elements.days.value='30';
+  select.addEventListener('change',()=>{
+   const price=Number(select.selectedOptions[0]?.dataset.price);
+   form.elements.face.value=price>0?(price/100).toFixed(2):'';
+   $('[type="submit"]',form).disabled=!(price>0);
+  });
+  return;
+ }
  if(a==='copy'){try{await Promise.race([navigator.clipboard.writeText($('#code-output').textContent),new Promise((_,reject)=>setTimeout(reject,2500))]);notify(t('已复制。请通过私密渠道交付卡密。'));}catch{notify(t('请手动选中完整卡密复制。'),true);}return;}
  if(a==='revoke'){modal(t('作废未使用卡密'),t('作废后无法兑换。已兑换卡密只能从订单处理退款。'),html`<form id="revoke-form" data-id="${el.dataset.id}"><label class="checkbox"><input type="checkbox" required><span>确认作废该卡密。</span></label><div data-error></div><button class="button full danger" type="submit">确认作废</button></form>`);return;}
  if(a==='assistant-help'){modal(t('连接管理员浏览器助手'),t('在本机项目目录运行；需要安装 Chrome。'),html`<p class="muted">首次使用安装浏览器依赖：</p><pre>uv pip install --python .venv/bin/python --require-hashes -r requirements-browser.txt</pre><h3>付款专用浏览器</h3><p class="muted">先关闭旧的助手和付款窗口。首次配置直接打开普通独立 Chrome（不连接自动化助手），在新窗口里手动登录 Google、设置付款方式，然后关闭整个窗口。无需把账号、密码或银行卡写入配置文件。如开启同步，仅启用所需付款资料，不同步订单历史和标签页。</p><pre>.venv/bin/python scripts/fulfillment_browser.py --setup-payment-browser</pre><p class="muted">日常启动（一次处理一单）：</p><pre>.venv/bin/python scripts/fulfillment_browser.py --server https://ai.ringguard.app --browser-mode payment</pre><p class="muted">付款模式启动同一份 Chrome 资料，通过本机随机端口连接，复用 Google/付款设置。订单网站会话在启动、结束和退出时清理；本单处理结束并登记后，再打开下一单。Google 登录和自动填卡是否可用，以实际浏览器为准。</p><h3>临时浏览器</h3><p class="muted">每单独立临时窗口，不保留 Google/付款资料：</p><pre>.venv/bin/python scripts/fulfillment_browser.py --server https://ai.ringguard.app</pre><p class="muted">助手可在登录有效期内持续接单。管理员验证有效期为 24 小时，到期后需要重新登录。</p>`);return;}
@@ -220,7 +241,7 @@ async function submit(form){const d=Object.fromEntries(new FormData(form));if(d.
  if(form.id==='card-form'){state.card=(await api('redemption/verify',{code:d.code})).card;state.preview=null;publicPage();}
  if(form.id==='session-form'){if(state.preview!==d.session_json)throw new Error(t('Session 已修改，请重新解析并核对账户。'));const r=await api('redemption/submit',{session_json:d.session_json,consent:d.consent==='on',request_key:state.requestKey});form.reset();state.preview=null;state.order=r.order;publicPage();}
  if(form.id==='admin-login'){const r=await api('admin/login',d);state.operator=r.operator;await loadAdmin();}
- if(form.id==='generate-form'){form.dataset.key||=crypto.randomUUID();const r=await api('ops/cards/generate',{plan:d.plan,face_cents:amount(d.face),valid_days:Number(I18N.digits(d.days)),request_key:form.dataset.key});visibleCode=true;modal(t('卡密已生成'),t('完整卡密仅显示这一次，请立即保存并私密交付。'),html`${details([[t('充值方案'),r.card.plan],[t('面值'),money(r.card.face_cents)],[t('到期时间'),date(r.card.expires_at)]])}<div id="code-output" class="code-output">${esc(r.code)}</div><button class="button full" data-action="copy">复制完整卡密</button><label class="checkbox"><input id="code-saved" type="checkbox"><span>我已安全保存，了解关闭后无法找回原卡密。</span></label><button class="button secondary full" data-action="close">保存完成，关闭</button>`);await loadAdmin();}
+ if(form.id==='generate-form'){form.dataset.key||=crypto.randomUUID();const r=await api('ops/cards/generate',{product_id:d.product_id,sale_cents:Number(form.elements.product_id.selectedOptions[0]?.dataset.price),valid_days:Number(I18N.digits(d.days)),request_key:form.dataset.key});visibleCode=true;modal(t('卡密已生成'),t('完整卡密仅显示这一次，请立即保存并私密交付。'),html`${details([[t('充值方案'),r.card.plan],[t('面值'),money(r.card.face_cents)],[t('到期时间'),date(r.card.expires_at)]])}<div id="code-output" class="code-output">${esc(r.code)}</div><button class="button full" data-action="copy">复制完整卡密</button><label class="checkbox"><input id="code-saved" type="checkbox"><span>我已安全保存，了解关闭后无法找回原卡密。</span></label><button class="button secondary full" data-action="close">保存完成，关闭</button>`);await loadAdmin();}
  if(form.id==='revoke-form'){await api('ops/cards/'+form.dataset.id+'/revoke',{});closeModal();await loadAdmin();}
  if(form.id==='transition-form'){
   const {id,op,version}=form.dataset;

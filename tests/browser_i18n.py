@@ -67,8 +67,13 @@ def fixture_page(browser, language, locale, admin=False):
                       'agent_connected': True, 'stats': {'queued': 1, 'processing': 0, 'unused_cards': 1,
                       'sales_cents': 9900, 'cost_cents': 8666, 'profit_cents': 1234, 'unrecorded': 1}}
         elif path == '/api/ops/cards/generate':
-            assert payload['face_cents'] == 1234
-            result = {'card': card, 'code': 'AR-' + 'F' * 40}
+            if route.request.method == 'GET':
+                result = {'items': [{'id': 'synthetic-product', 'name': RAW_PLAN, 'sale_cents': 1234}]}
+            else:
+                assert payload['product_id'] == 'synthetic-product'
+                assert payload['sale_cents'] == 1234
+                assert 'plan' not in payload and 'face_cents' not in payload
+                result = {'card': card | {'face_cents': 1234}, 'code': 'AR-' + 'F' * 40}
         elif path == '/api/ops/products': result = {'items': []}
         elif path.endswith('/address'):
             if data.get('bad_address'):
@@ -197,7 +202,9 @@ with sync_playwright() as p:
         page.locator('[data-action=generate]').click()
         expect(page.locator('#language-select')).to_be_disabled()
         no_chinese(page, '#modal', language)
-        page.locator('[name=face]').fill('۱۲٫۳۴' if language == 'fa' else '12,34' if language in ('ru', 'be') else '12.34')
+        page.locator('#generate-form [name=product_id]').select_option('synthetic-product')
+        expect(page.locator('#generate-form [name=face]')).to_have_value('12.34')
+        expect(page.locator('#generate-form [name=face]')).to_have_attribute('readonly', '')
         page.locator('#generate-form [type=submit]').click()
         expect(page.locator('#code-output')).to_have_text('AR-' + 'F' * 40)
         no_chinese(page, '#modal', language)

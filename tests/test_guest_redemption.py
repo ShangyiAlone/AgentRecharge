@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from recharge import redemption as svc
 from recharge.address_source import API_URL, fetch_ohio_address
-from recharge.models import AuditEvent, BrowserAgent, RedeemCard, RedemptionOrder
+from recharge.models import AuditEvent, BrowserAgent, Product, RedeemCard, RedemptionOrder
 from recharge.security import Problem, decrypt, digest, encrypt, totp_code
 from scripts.fulfillment_browser import Api, open_order, verified_identity, verify_access_token
 
@@ -131,20 +131,45 @@ class GuestTests(TestCase):
         self.assertEqual(self.post('admin/login',payload,Client()).status_code,401)
 
     def test_generate_card_once_and_store_only_digest(self):
-        c=self.ops_client();p={'plan':'GPT Plus 月卡','face_cents':9900,'request_key':str(uuid.uuid4())}
-        r=self.post('ops/cards/generate',p,c)
-        self.assertEqual(r.status_code,200)
-        code=r.json()['code'];card=RedeemCard.objects.get()
-        self.assertEqual(card.code_digest,digest(code))
-        self.assertNotIn(code,str(list(RedeemCard.objects.values())))
-        self.assertEqual(self.post('ops/cards/generate',p,c).status_code,409)
-        self.assertEqual(RedeemCard.objects.count(),1)
+        product = Product.objects.create(name='ChatGPT Plus 月度充值', platform='GPT', sale_cents=13000)
+        operator = self.ops_client()
+        payload = {'product_id': str(product.pk), 'sale_cents': 13000, 'request_key': str(uuid.uuid4()),
+                   'plan': 'Ignored plan', 'face_cents': 1}
+        response = self.post('ops/cards/generate', payload, operator)
+        self.assertEqual(response.status_code, 200)
+        code = response.json()['code']
+        card = RedeemCard.objects.get()
+        self.assertEqual(card.plan, product.name)
+        self.assertEqual(card.face_cents, product.sale_cents)
+        self.assertEqual(card.code_digest, digest(code))
+        self.assertNotIn(code, str(list(RedeemCard.objects.values())))
+        self.assertEqual(self.post('ops/cards/generate', payload, operator).status_code, 409)
+        self.assertEqual(RedeemCard.objects.count(), 1)
 
     def test_card_generation_amount_and_expiry_validation(self):
-        c=self.ops_client()
-        for value in [True,-1,0,9900.0,500001]:
-            self.assertEqual(self.post('ops/cards/generate',{'plan':'GPT Plus','face_cents':value,'request_key':str(uuid.uuid4())},c).status_code,400)
-        self.assertEqual(self.post('ops/cards/generate',{'plan':'GPT Plus','face_cents':9900,'valid_days':0,'request_key':str(uuid.uuid4())},c).status_code,400)
+        product = Product.objects.create(name='ChatGPT Plus', platform='GPT', sale_cents=9900)
+        operator = self.ops_client()
+        payload = {'product_id': str(product.pk), 'sale_cents': 9900, 'request_key': str(uuid.uuid4())}
+        for value in [True, -1, 0, 9900.0, 500001]:
+            self.assertEqual(self.post('ops/cards/generate', payload | {'sale_cents': value}, operator).status_code, 400)
+        self.assertEqual(self.post('ops/cards/generate', payload | {'valid_days': 0}, operator).status_code, 400)
+        self.assertEqual(self.post('ops/cards/generate', {'plan': 'ChatGPT Plus', 'face_cents': 9900}, operator).status_code, 400)
+
+    def test_card_options_and_generation_use_the_active_catalog(self):
+        product = Product.objects.create(name='ChatGPT Plus', platform='GPT', sale_cents=13000)
+        draft = Product.objects.create(name='Draft', platform='GPT', sale_cents=9900, active=False)
+        gemini = Product.objects.create(name='Gemini', platform='Gemini', sale_cents=9900)
+        operator = self.ops_client()
+        route = '/api/ops/cards/generate'
+        self.assertEqual(self.client.get(route).status_code, 401)
+        self.assertEqual(operator.get(route).json()['items'], [
+            {'id': str(product.pk), 'name': product.name, 'sale_cents': 13000},
+        ])
+        for item, displayed_price in [(draft, 9900), (gemini, 9900), (product, 12900)]:
+            payload = {'product_id': str(item.pk), 'sale_cents': displayed_price,
+                       'request_key': str(uuid.uuid4())}
+            self.assertEqual(self.post('ops/cards/generate', payload, operator).status_code, 409)
+        self.assertFalse(RedeemCard.objects.exists())
 
     def test_verify_does_not_consume_card(self):
         card,code=self.card()
