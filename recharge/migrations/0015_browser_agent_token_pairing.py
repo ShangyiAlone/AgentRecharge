@@ -5,11 +5,6 @@ from django.db import migrations, models
 import django.db.models.deletion
 
 
-def wipe_legacy_agents(apps, schema_editor):
-    # Session-digest credentials no longer authenticate; every legacy agent must re-pair.
-    apps.get_model('recharge', 'BrowserAgent').objects.all().delete()
-
-
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -17,12 +12,11 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunPython(wipe_legacy_agents, migrations.RunPython.noop),
         migrations.RemoveField(model_name='browseragent', name='session_digest'),
         migrations.AddField(
             model_name='browseragent',
             name='token_hash',
-            field=models.CharField(max_length=64, unique=True),
+            field=models.CharField(max_length=64, null=True, unique=True),
         ),
         migrations.CreateModel(
             name='BrowserPairing',

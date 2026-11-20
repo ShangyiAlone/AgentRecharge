@@ -181,7 +181,8 @@ class RedemptionOrder(models.Model):
 class BrowserAgent(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     operator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    token_hash = models.CharField(max_length=64, unique=True)
+    # NULL for pre-pairing legacy rows: they can never authenticate again.
+    token_hash = models.CharField(max_length=64, unique=True, null=True)
     last_seen_at = models.DateTimeField(auto_now=True)
 
 
