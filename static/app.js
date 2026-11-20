@@ -143,7 +143,10 @@ function renderOrder(){
  const accountRows=[[t('邮箱'),o.email],[t('Session 套餐'),o.plan_type],[t('面值'),money(o.face_cents)],
   [t('接手管理员'),o.assigned_to||t('尚未接手')],[t('提交时间'),date(o.created_at)]];
  if(canWork)accountRows.push([t('登录资料可用至'),date(o.credential_expires_at)]);
- const browserTools=canWork?html`<h2>专用浏览器</h2>
+ const browserTools=o.official_upgrade?html`<h2>ChatGPT 官方升级</h2>
+ <p><strong>${esc(o.official_upgrade.plan)}</strong></p>
+ <p class="muted">请由账号本人登录 ChatGPT，核对账号后选择此档位并确认付款。</p>
+ <a class="button full" href="${esc(o.official_upgrade.url)}" target="_blank" rel="noopener noreferrer">打开官方升级入口 →</a>`:canWork?html`<h2>专用浏览器</h2>
  ${!o.credential_available?html('<div class="notice">登录资料已过期或清理，不能再创建支付单。</div>'):''}
  <button class="button full" data-action="launch" ${!o.credential_available||!canEdit?'disabled':''}>创建支付单并打开支付页 →</button>
  <p class="muted">${o.identity_verified?t('✓ 助手报告：已在线核对账户身份。'):o.browser_status==='pending'?t('正在等待助手接收任务，请稍后刷新。'):t('尚未通过助手在线核对身份。')} 支付前仍需核对页面上的邮箱、方案及金额。</p>
@@ -165,7 +168,7 @@ function renderOrder(){
  <button class="text-button full" data-action="refresh-detail">刷新状态</button></section></div>`;
 }
 async function loadAdmin(){const q=new URLSearchParams({page:state.page,cards_page:state.cardsPage,status:state.filter});state.dashboard=await api('ops/dashboard?'+q);renderAdmin();}
-async function loadOrder(id){state.detail=(await api('ops/orders/'+id)).order;renderAdmin();if(['queued','processing'].includes(state.detail.status)&&!state.addresses[id])await loadAddress(id);}
+async function loadOrder(id){state.detail=(await api('ops/orders/'+id)).order;renderAdmin();if(['queued','processing'].includes(state.detail.status)&&!state.detail.official_upgrade&&!state.addresses[id])await loadAddress(id);}
 function amount(value){value=I18N.digits(value);if(!/^(0|[1-9]\d{0,6})(\.\d{1,2})?$/.test(value))throw new Error(t('金额格式不正确，最多两位小数。'));const [a,b='']=value.split('.');return Number(a)*100+Number(b.padEnd(2,'0'));}
 function field(label,name,placeholder='',type='text'){return html`<label class="field"><span>${esc(label)}</span><input name="${name}" type="${type}" required maxlength="120" placeholder="${esc(placeholder)}" autocomplete="off"></label>`;}
 async function action(el){const a=el.dataset.action;
