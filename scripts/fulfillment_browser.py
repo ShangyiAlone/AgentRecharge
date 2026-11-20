@@ -970,9 +970,20 @@ def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only
                 kept = []
                 for order_id, context, expires in contexts:
                     try:
-                        current = api.request('ops/orders/'+order_id)['order']
+                        try:
+                            current = api.request('ops/orders/'+order_id)['order']
+                            status, credential = current['status'], current['credential_available']
+                        except ApiError as error:
+                            if error.status in (401, 403):
+                                raise
+                            status = None  # 服务器暂时不可用：保留窗口，下一轮重试。
+                        except (OSError, http.client.HTTPException, ValueError, KeyError):
+                            status = None  # 网络抖动或响应异常：下一轮重试。
+                        if status is None:
+                            kept.append((order_id, context, expires))
+                            continue
                         done = (not context.pages or expires <= time.time()
-                                or not current['credential_available'] or current['status'] != 'processing')
+                                or not credential or status != 'processing')
                         if done and browser_mode == 'payment':
                             browser.release(context)  # 清理本单会话，付款窗口保持打开。
                         elif done:

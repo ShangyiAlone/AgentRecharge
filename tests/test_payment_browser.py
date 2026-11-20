@@ -226,6 +226,51 @@ class PaymentCommandTests(SimpleTestCase):
                 start.assert_called_once_with(api.return_value, 'payment', 'chrome', session_only=session_only,
                                               diagnose_session=diagnose)
 
+    def test_payment_run_retries_transient_status_errors_without_closing(self):
+        factory, modules = self.playwright_module()
+        job = {'id': 'synthetic-launch', 'order_id': 'synthetic-order',
+               'email': 'friend@example.test', 'account_id': 'synthetic-account',
+               'sessionToken': 'synthetic-session',
+               'expires': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
+        api, browser, context, page = MagicMock(), MagicMock(), MagicMock(), MagicMock()
+        api.server = 'https://example.test'
+        browser.new_context.return_value = context
+        context.pages = [page]
+        page.evaluate.return_value = {'email': job['email'], 'account_id': job['account_id']}
+        page.url = 'https://chatgpt.com/settings/billing'
+        page.goto.return_value.status = 200
+        page.get_by_text.return_value.filter.return_value.count.return_value = 0
+        events = []
+
+        def request(path, data=None):
+            events.append(path)
+            if path == 'ops/browser/pair/start':
+                return {'pair_id': 'synthetic-pair', 'code': '543216'}
+            if path == 'ops/browser/pair/wait':
+                return {'status': 'approved', 'token': 'synthetic-agent-token', 'agent_id': 'synthetic-agent'}
+            if path == 'ops/browser/claim':
+                if events.count(path) == 1:
+                    return {'job': dict(job)}
+                raise KeyboardInterrupt()
+            if path == 'ops/orders/synthetic-order':
+                if events.count(path) == 1:
+                    raise ApiError(502, 'synthetic outage')
+                return {'order': {'credential_available': True, 'status': 'succeeded'}}
+            return {}
+
+        api.request.side_effect = request
+        with patch.dict(sys.modules, modules), \
+                tempfile.TemporaryDirectory() as home, \
+                patch('scripts.fulfillment_browser.AGENT_TOKEN_PATH', os.path.join(home, 'agent-token.json')), \
+                patch('scripts.fulfillment_browser.payment_profile_lock', return_value=nullcontext(Path('/synthetic-profile'))), \
+                patch('scripts.fulfillment_browser.PaymentBrowser', return_value=browser), \
+                patch('scripts.fulfillment_browser.time.sleep'), patch('builtins.print'):
+            with self.assertRaises(KeyboardInterrupt):
+                run(api, 'payment')
+        # 502 后助手存活并完成本单；窗口走 release 而不是 close。
+        browser.release.assert_called_once_with(context)
+        context.close.assert_not_called()
+
     def test_payment_run_waits_for_first_order_to_finish_before_claiming_again(self):
         factory, modules = self.playwright_module()
         job = {'id': 'synthetic-launch', 'order_id': 'synthetic-order',

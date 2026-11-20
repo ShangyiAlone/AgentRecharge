@@ -47,6 +47,10 @@ class GuestTests(TestCase):
         headers={} if token is None else {'HTTP_X_AGENT_TOKEN':token}
         return (client or self.client).post('/api/'+path,json.dumps(data or {}),content_type='application/json',**headers)
 
+    def get(self,path,client=None,token=None):
+        headers={} if token is None else {'HTTP_X_AGENT_TOKEN':token}
+        return (client or self.client).get('/api/'+path,**headers)
+
     def ops_client(self,user=None):
         client=Client();client.force_login(user or self.operator)
         s=client.session;s['operator_mfa_at']=time.time();s.save()
@@ -496,6 +500,16 @@ class GuestTests(TestCase):
         self.assertEqual(self.post('ops/browser/pair/wait',{'pair_id':pairing['pair_id']}).status_code,410)
         self.assertEqual(self.post('ops/browser/pair/list',{},c).json()['pairings'],[])
         self.assertEqual(self.post('ops/browser/register',{},token=delivered['token']).json()['agent_id'],delivered['agent_id'])
+
+    def test_agent_token_can_poll_order_status(self):
+        order,_=self.create_order();c=self.ops_client();agent,token=self.pair(c)
+        self.post(f'ops/orders/{order.pk}/launch',self.launch_payload(order),c)
+        response=self.get(f'ops/orders/{order.pk}',token=token)
+        self.assertEqual(response.status_code,200,response.content)
+        self.assertTrue(response.json()['order']['credential_available'])
+        # 网页 session 与匿名路径行为不变。
+        self.assertEqual(self.get(f'ops/orders/{order.pk}',c).status_code,200)
+        self.assertEqual(self.get(f'ops/orders/{order.pk}').status_code,401)
 
     def test_pair_wait_rejects_unknown_and_expired_pairings(self):
         self.assertEqual(self.post('ops/browser/pair/wait',{'pair_id':str(uuid.uuid4())}).status_code,404)

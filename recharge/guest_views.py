@@ -156,7 +156,7 @@ def revoke(request, data, pk):
     service.revoke_card(request.user, pk)
     return {'ok': True}
 
-@endpoint(['GET'], staff=True)
+@endpoint(['GET'], staff=True, agent=True)
 def detail(request, data, pk):
     order = RedemptionOrder.objects.select_related('card', 'assigned_to').get(pk=pk)
     return {'order': service.order_json(order, True), 'agent_connected': service.active_agents(request.user).exists()}

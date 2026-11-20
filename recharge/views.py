@@ -37,21 +37,25 @@ def endpoint(methods, auth=False, staff=False, agent=False):
                     response = JsonResponse({'error': '不支持的请求方式。'}, status=405)
                     response['Allow'] = ', '.join(methods)
                     return response
-                if agent:
-                    token = request.headers.get('X-Agent-Token', '')
-                    request.agent = (BrowserAgent.objects.select_related('operator').filter(token_hash=digest(token)).first()
-                                     if token else None)
+                token = request.headers.get('X-Agent-Token', '')
+                if agent and token:
+                    # Paired assistant: the token replaces the web session and its MFA window.
+                    request.agent = (BrowserAgent.objects.select_related('operator').filter(token_hash=digest(token)).first())
                     if request.agent is None:
                         raise Problem('浏览器助手未配对或配对已失效，请重新配对。', 401)
                     request.user = request.agent.operator
-                if (auth or staff or agent) and not request.user.is_authenticated:
-                    raise Problem('请先登录。', 401)
-                if staff or agent:
                     if not request.user.is_staff or not request.user.is_active:
                         raise Problem('没有运营权限。', 403)
-                if staff:
-                    if time.time() - request.session.get('operator_mfa_at', 0) > settings.OPERATOR_SESSION_SECONDS:
-                        raise Problem('运营验证已过期，请重新登录并输入动态验证码。', 401)
+                elif staff or auth:
+                    if not request.user.is_authenticated:
+                        raise Problem('请先登录。', 401)
+                    if staff:
+                        if not request.user.is_staff:
+                            raise Problem('没有运营权限。', 403)
+                        if time.time() - request.session.get('operator_mfa_at', 0) > settings.OPERATOR_SESSION_SECONDS:
+                            raise Problem('运营验证已过期，请重新登录并输入动态验证码。', 401)
+                elif agent:
+                    raise Problem('浏览器助手未配对或配对已失效，请重新配对。', 401)
                 data = {}
                 if request.method == 'POST':
                     if request.content_type != 'application/json':
