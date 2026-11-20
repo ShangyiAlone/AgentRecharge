@@ -30,6 +30,9 @@ docker compose build app migrate
 docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile
 docker compose run --rm --no-deps migrate
 docker compose up -d --no-deps app
+if docker compose config --services | grep -Fxq usdt-worker; then
+  docker compose up -d --no-deps usdt-worker
+fi
 # Recreate to remount the updated single-file bind mount after git checkout.
 docker compose up -d --no-deps --force-recreate caddy
 docker compose exec -T app python manage.py check --deploy --fail-level WARNING

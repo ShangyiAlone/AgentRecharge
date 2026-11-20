@@ -27,6 +27,15 @@ services:
       SUPPORT_CONTACT: ${SUPPORT_CONTACT:-请通过原购卡渠道联系商家}
       MAX_ORDER_CENTS: ${MAX_ORDER_CENTS:-500000}
       DAILY_REDEEM_LIMIT_CENTS: ${DAILY_REDEEM_LIMIT_CENTS:-1000000}
+      USDT_MODE: ${USDT_MODE:-}
+      USDT_TRON_ADDRESS: ${USDT_TRON_ADDRESS:-}
+      USDT_BSC_ADDRESS: ${USDT_BSC_ADDRESS:-}
+      USDT_BSC_TEST_CONTRACT: ${USDT_BSC_TEST_CONTRACT:-}
+      USDT_ISSUER: ${USDT_ISSUER:-}
+      USDT_TEST_EMAIL: ${USDT_TEST_EMAIL:-}
+      TRONGRID_API_KEY: ${TRONGRID_API_KEY:-}
+      BSC_RPC_URL: ${BSC_RPC_URL:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
       DATABASE_URL: postgresql://recharge_app:${DATABASE_APP_PASSWORD}@db:5432/recharge
       TRUST_PROXY: '1'
       TRUSTED_PROXY_CIDRS: 172.30.20.0/24
@@ -35,6 +44,20 @@ services:
         condition: service_completed_successfully
     read_only: true
     tmpfs: [/tmp, /home/app/.gunicorn]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    networks: [private, outbound]
+  usdt-worker:
+    profiles: [usdt]
+    image: agentrecharge-app
+    environment: *app_environment
+    command: [python, manage.py, process_usdt]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    read_only: true
+    tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     restart: unless-stopped

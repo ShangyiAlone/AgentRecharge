@@ -1,0 +1,46 @@
+{% extends 'store_base.html' %}
+{% load static %}
+{% block title %}USDT · AgentRecharge{% endblock %}
+{% block title_attributes %}{% endblock %}
+{% block metadata %}<meta name="robots" content="noindex,nofollow,noarchive">{% endblock %}
+{% block scripts %}<script src="{% static 'usdt-checkout.js' %}" defer></script>{% endblock %}
+{% block content %}
+<a class="store-back" href="{% url 'product-detail' product.pk %}" data-i18n="返回商品">返回商品</a>
+<section class="product-instructions" id="usdt-checkout" data-product="{{ product.pk }}">
+  <h1 data-i18n="使用 USDT 付款">使用 USDT 付款</h1>
+  <p>{{ product.name }}</p>
+  {% if test_mode %}<p data-i18n="测试网络。请勿发送真实资产。">测试网络。请勿发送真实资产。</p>{% endif %}
+  <form id="usdt-quote">
+    <label class="field"><span data-i18n="付款网络">付款网络</span>
+      <select name="network">{% for key, label in networks %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select>
+    </label>
+    <label class="field"><span data-i18n="收卡邮箱">收卡邮箱</span>
+      <input type="email" name="email" maxlength="254" required autocomplete="email">
+    </label>
+    <label class="field"><span data-i18n="确认收卡邮箱">确认收卡邮箱</span>
+      <input type="email" name="confirm_email" maxlength="254" required autocomplete="off">
+    </label>
+    <p data-i18n="订单会生成带小数尾数的专属金额，请按页面显示的到账金额支付。">订单会生成带小数尾数的专属金额，请按页面显示的到账金额支付。</p>
+    <button class="button" data-i18n="生成收款订单">生成收款订单</button>
+  </form>
+  <div id="usdt-order" hidden>
+    <dl class="product-facts">
+      <div><dt data-i18n="付款网络">付款网络</dt><dd id="usdt-network"></dd></div>
+      <div><dt data-i18n="到账金额">到账金额</dt><dd id="usdt-amount" dir="ltr"></dd></div>
+      <div><dt data-i18n="转账截止时间">转账截止时间</dt><dd id="usdt-expiry"></dd></div>
+      <div><dt data-i18n="订单编号">订单编号</dt><dd id="usdt-id" dir="ltr"></dd></div>
+    </dl>
+    <p><label class="field"><span data-i18n="收款地址">收款地址</span><input id="usdt-address" readonly dir="ltr"></label></p>
+    <p><label class="field"><span data-i18n="代币合约">代币合约</span><input id="usdt-contract" readonly dir="ltr"></label></p>
+    <form id="usdt-confirm">
+      <label class="field"><span data-i18n="交易哈希（TxID）">交易哈希（TxID）</span>
+        <input name="txid" maxlength="66" required autocomplete="off" spellcheck="false" dir="ltr">
+      </label>
+      <p data-i18n="请按指定网络和金额单笔转账，随后提交 TxID。确认到账后，卡密会通过邮件发送。">请按指定网络和金额单笔转账，随后提交 TxID。确认到账后，卡密会通过邮件发送。</p>
+      <button class="button" data-i18n="提交交易哈希">提交交易哈希</button>
+    </form>
+    <button class="button secondary" id="usdt-new-order" hidden data-i18n="创建新订单">创建新订单</button>
+  </div>
+  <p id="usdt-message" role="status"></p>
+</section>
+{% endblock %}

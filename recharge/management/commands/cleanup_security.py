@@ -2,7 +2,8 @@ from datetime import timedelta
 
 from django.core.management.base import BaseCommand
 from django.utils import timezone
-from recharge.models import BrowserLaunch, Order, RateBucket, RedemptionOrder
+from recharge.models import BrowserLaunch, Order, RateBucket, RedemptionOrder, USDTCheckout
+from recharge.usdt import CHECK_PERIOD
 
 
 class Command(BaseCommand):
@@ -19,3 +20,6 @@ class Command(BaseCommand):
             credential_expires_at__lte=timezone.now()).update(session_encrypted='')
         BrowserLaunch.objects.filter(status__in=['pending', 'claimed'], expires_at__lte=timezone.now()).update(status='expired')
         self.stdout.write(f'Wiped {expired} expired redemption sessions.')
+        USDTCheckout.objects.filter(txid__isnull=True, expires_at__lt=timezone.now() - CHECK_PERIOD).exclude(
+            email_encrypted=''
+        ).update(email_encrypted='', check_at=None, candidate_txid='')

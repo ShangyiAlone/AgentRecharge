@@ -1,0 +1,105 @@
+import re
+from datetime import timedelta
+
+from django.conf import settings
+from django.core.validators import validate_email
+from django.db import transaction
+from django.http import Http404
+from django.shortcuts import get_object_or_404, render
+from django.utils import timezone
+from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.debug import sensitive_variables
+from django.views.decorators.http import require_GET
+
+from .catalog_views import available_products
+from .models import USDTCheckout
+from .security import Problem, text_field, throttle
+from .usdt import CHECK_PERIOD, create_quote, networks
+from .views import endpoint, ip
+
+NETWORK_LABELS = {
+    'tron': 'TRON (TRC-20)', 'bsc': 'BNB Smart Chain (BEP-20)',
+    'tron-shasta': 'TRON Shasta (Testnet)', 'bsc-testnet': 'BNB Smart Chain (Testnet)',
+}
+
+
+def eligible_products():
+    return available_products().filter(platform='GPT', usdt_cents__gt=0, sale_cents__lte=settings.MAX_ORDER_CENTS)
+
+
+@require_GET
+@ensure_csrf_cookie
+def checkout(request, pk):
+    enabled = networks()
+    if not enabled:
+        raise Http404
+    product = get_object_or_404(eligible_products(), pk=pk)
+    return render(request, 'usdt_checkout.html', {
+        'product': product, 'networks': [(key, NETWORK_LABELS[key]) for key in enabled],
+        'test_mode': all(key in ('tron-shasta', 'bsc-testnet') for key in enabled),
+    })
+
+
+@sensitive_variables('data', 'email')
+@endpoint(['POST'])
+def create(request, data, pk):
+    if not networks():
+        raise Problem('USDT 支付暂不可用。', 404)
+    throttle('usdt_create_ip', ip(request), 6, 3600)
+    throttle('usdt_create_total', 'all', 120, 3600)
+    email = text_field(data, 'email', maximum=254)
+    validate_email(email)
+    if email != data.get('confirm_email'):
+        raise Problem('两次输入的邮箱不一致。')
+    throttle('usdt_create_email', email.lower(), 5, 3600)
+    network = data.get('network')
+    if not isinstance(network, str):
+        raise Problem('请选择付款网络。')
+    order = create_quote(eligible_products().get(pk=pk), network, email)
+    request.session['usdt_orders'] = [str(order.pk), *request.session.get('usdt_orders', [])[:19]]
+    return state_json(order)
+
+
+def state_json(order):
+    if order.mail_id:
+        status = 'sent'
+    elif order.txid:
+        status = 'mail_pending' if order.mail_retry_at else 'mail_review'
+    elif order.payment_mismatch:
+        status = 'mismatch'
+    elif order.candidate_txid:
+        status = 'checking'
+    elif order.expires_at < timezone.now():
+        status = 'expired'
+    else:
+        status = 'awaiting'
+    units, fraction = divmod(order.micro_amount, 1_000_000)
+    return {
+        'id': str(order.pk), 'expires_at': order.expires_at, 'status': status,
+        'network': NETWORK_LABELS[order.network], 'address': order.address,
+        'contract': order.contract, 'amount': f'{units}.{fraction:06d}',
+    }
+
+
+@endpoint(['GET', 'POST'])
+def order_status(request, data, pk):
+    if str(pk) not in request.session.get('usdt_orders', []):
+        raise Problem('订单不存在。', 404)
+    if request.method == 'GET':
+        return state_json(USDTCheckout.objects.get(pk=pk))
+    throttle('usdt_confirm_ip', ip(request), 20, 600)
+    supplied = data.get('txid')
+    if not isinstance(supplied, str) or not re.fullmatch(r'(?:0x)?[0-9a-fA-F]{64}', supplied.strip(), re.I):
+        raise Problem('请输入正确的交易哈希（TxID）。')
+    txid = supplied.strip().lower().removeprefix('0x')
+    with transaction.atomic():
+        order = USDTCheckout.objects.select_for_update().get(pk=pk)
+        if order.txid or order.candidate_txid == txid:
+            return state_json(order)
+        if order.network not in networks() or timezone.now() > order.expires_at + CHECK_PERIOD:
+            raise Problem('订单已超过自动核对期限，请联系客服。', 409)
+        order.candidate_txid = txid
+        order.check_at = timezone.now()
+        order.payment_mismatch = False
+        order.save(update_fields=['candidate_txid', 'check_at', 'payment_mismatch'])
+    return state_json(order)

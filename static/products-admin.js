@@ -59,6 +59,7 @@
     editor.elements.description.value = product?.description || '';
     editor.elements.details.value = product?.details || '';
     editor.elements.price.value = product?.sale_cents == null ? '' : (product.sale_cents / 100).toFixed(2);
+    editor.elements.usdt_price.value = product?.usdt_cents == null ? '' : (product.usdt_cents / 100).toFixed(2);
     editor.elements.active.value = String(product?.active || false);
     const title = document.getElementById('product-editor-title');
     title.dataset.i18n = product ? '编辑商品' : '新增商品';
@@ -96,6 +97,13 @@
       editorError.textContent = t('请填写大于零、最多两位小数的售价。');
       return;
     }
+    const usdtPrice = I18N.digits(editor.elements.usdt_price.value);
+    if (usdtPrice && (!/^(0|[1-9]\d{0,6})(\.\d{1,2})?$/.test(usdtPrice) || Number(usdtPrice) <= 0)) {
+      editorError.textContent = t('请填写大于零、最多两位小数的售价。');
+      return;
+    }
+    const [usdtWhole, usdtFraction = ''] = usdtPrice.split('.');
+    const usdtCents = usdtPrice ? Number(usdtWhole) * 100 + Number(usdtFraction.padEnd(2, '0')) : null;
     saving = true;
     I18N.lock(true);
     document.getElementById('save-product').disabled = true;
@@ -107,6 +115,7 @@
         description: editor.elements.description.value,
         details: editor.elements.details.value,
         sale_cents: saleCents,
+        usdt_cents: usdtCents,
         active,
         target_label: editing?.target_label || '充值账户 ID / 邮箱',
         target_help: editing?.target_help || '仅用于核对账户。请勿填写密码、Cookie 或 Token。',

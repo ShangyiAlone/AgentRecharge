@@ -1,12 +1,14 @@
 from decimal import Decimal
 from urllib.parse import urlencode
 
+from django.conf import settings
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET
 
 from .models import Product
+from .usdt import networks
 
 COVERS = {'GPT': 'chatgpt.webp', 'Gemini': 'gemini.png', 'Claude Code': 'claude.webp'}
 CATALOG_PLATFORMS = tuple(COVERS)
@@ -42,7 +44,11 @@ def catalog(request):
 @require_GET
 def detail(request, pk):
     product = display_price(get_object_or_404(available_products(), pk=pk))
-    return render(request, 'product_detail.html', {'product': product})
+    return render(request, 'product_detail.html', {
+        'product': product,
+        'usdt_available': (product.platform == 'GPT' and product.usdt_cents
+                           and product.sale_cents <= settings.MAX_ORDER_CENTS and networks()),
+    })
 
 
 @require_GET

@@ -110,7 +110,7 @@ def user_json(user):
 def product_json(product):
     return {'id': str(product.pk), 'name': product.name, 'platform': product.platform,
             'description': product.description, 'details': product.details, 'target_label': product.target_label,
-            'target_help': product.target_help, 'sale_cents': product.sale_cents, 'active': product.active}
+            'target_help': product.target_help, 'sale_cents': product.sale_cents, 'usdt_cents': product.usdt_cents, 'active': product.active}
 
 
 def purchase_json(purchase, operator=False):
@@ -293,6 +293,12 @@ def ops_products(request, data):
         raise Problem('请明确设置上架状态。')
     fields['active'] = data['active']
     fields['sale_cents'] = None if data.get('sale_cents') is None and not fields['active'] else cents_field(data, 'sale_cents')
+    if 'usdt_cents' in data:
+        fields['usdt_cents'] = None if data['usdt_cents'] is None else cents_field(data, 'usdt_cents')
+        if fields['usdt_cents'] and fields['platform'] != 'GPT':
+            raise Problem('USDT 卡密目前仅支持 GPT 商品。')
+    elif fields['platform'] != 'GPT':
+        fields['usdt_cents'] = None
     if 'details' in data:
         details = data['details']
         if not isinstance(details, str) or len(details) > 4000:

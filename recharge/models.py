@@ -13,6 +13,7 @@ class Product(models.Model):
     target_label = models.CharField(max_length=40, default='平台公开账号 ID')
     target_help = models.CharField(max_length=200, default='仅填写可用于官方赠送或代充的公开账号标识。不要填写密码、Cookie 或 Token。')
     sale_cents = models.PositiveIntegerField(null=True, blank=True)
+    usdt_cents = models.PositiveIntegerField(null=True, blank=True)
     active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -186,6 +187,37 @@ class BlockedIP(models.Model):
     address = models.GenericIPAddressField(unique=True, unpack_ipv4=True)
     reason = models.CharField(max_length=120)
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class USDTCheckout(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    product = models.ForeignKey(Product, on_delete=models.PROTECT)
+    product_name = models.CharField(max_length=80)
+    face_cents = models.PositiveIntegerField()
+    network = models.CharField(max_length=20)
+    address = models.CharField(max_length=44)
+    contract = models.CharField(max_length=44)
+    micro_amount = models.PositiveBigIntegerField()
+    email_encrypted = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    txid = models.CharField(max_length=64, null=True, blank=True)
+    candidate_txid = models.CharField(max_length=64, blank=True)
+    check_at = models.DateTimeField(null=True, db_index=True)
+    payment_mismatch = models.BooleanField(default=False)
+    card = models.OneToOneField(RedeemCard, null=True, on_delete=models.PROTECT)
+    code_encrypted = models.TextField(blank=True)
+    confirmed_at = models.DateTimeField(null=True)
+    mail_started_at = models.DateTimeField(null=True)
+    mail_retry_at = models.DateTimeField(null=True, db_index=True)
+    mail_id = models.CharField(max_length=64, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['network', 'address', 'contract', 'micro_amount'], name='usdt_unique_quote'),
+            models.UniqueConstraint(fields=['network', 'txid'], name='usdt_unique_transaction'),
+        ]
 
 
 class BrowserLaunch(models.Model):

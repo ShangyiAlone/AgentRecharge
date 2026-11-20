@@ -12,6 +12,7 @@
     <p class="product-detail-description">{{ product.description }}</p>
     <div class="product-price detail-price"><span>¥</span>{{ product.price_text }}<small>CNY</small></div>
     <button class="button full" type="button" data-contact-open data-i18n="联系商家办理 →">联系商家办理 →</button>
+    {% if usdt_available %}<a class="button secondary full" href="{% url 'usdt-checkout' product.pk %}" data-i18n="使用 USDT 付款">使用 USDT 付款</a>{% endif %}
     <a class="store-redeem-link" href="{% url 'redeem' %}" data-i18n="已有卡密，前往兑换 →">已有卡密，前往兑换 →</a>
     <dl class="product-facts"><div><dt data-i18n="服务方式">服务方式</dt><dd data-i18n="联系商家，人工办理">联系商家，人工办理</dd></div><div><dt data-i18n="办理前确认">办理前确认</dt><dd data-i18n="会员方案、账号地区与价格">会员方案、账号地区与价格</dd></div></dl>
   </section>

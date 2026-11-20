@@ -155,6 +155,20 @@ docker compose exec -T app python manage.py cleanup_security
 
 每天运行 `clearsessions` 并备份数据库。密钥单独安全备份，不能随意更换 `DATA_KEY` 或 `VOUCHER_PEPPER`。
 
+### USDT 收款测试
+
+默认关闭。使用隔离的测试环境，把 `USDT_MODE` 设置为 `testnet`、`COMPOSE_PROFILES` 设置为 `usdt`，并按实际启用的网络配置以下变量。
+
+| 网络或服务 | 配置 | 用途 |
+| --- | --- | --- |
+| TRON Shasta | `USDT_TRON_ADDRESS`、`TRONGRID_API_KEY` | 测试网公开收款地址及 TronGrid 查询密钥 |
+| BSC Testnet | `USDT_BSC_ADDRESS`、`BSC_RPC_URL`、`USDT_BSC_TEST_CONTRACT` | 测试网公开收款地址、支持 `finalized` 区块的 HTTPS RPC、18 位小数的测试代币合约 |
+| RingGuard 发信 | `RESEND_API_KEY`、`USDT_TEST_EMAIL` | `ringguard.app` 的仅发信密钥和允许接收测试码的邮箱，可用 Resend 的 `delivered@resend.dev` 验证服务接受邮件 |
+
+测试网络使用测试资产，邮件只发 `TEST-` 测试码。启动 Web 和 worker 后，在后台给一个 GPT 商品设置「USDT 基础售价」，然后从该商品详情发起订单。订单金额带最多不足 0.01 USDT 的唯一小数尾差。按指定网络和金额在 30 分钟内单笔转账，提交 TxID 后可关闭浏览器。worker 确认到账及发送邮件。每小时的 `cleanup_security` 会清掉超过自动核对时间的未付款订单邮箱，保留订单金额与交易的防重记录。
+
+准备生产收款时，每条链须使用专用于本站的不同用途隔离地址，避免其他业务转账恰好匹配订单。BSC 绑定 Binance-Peg BSC-USD 的指定合约，TRON 绑定官方 TRC-20 USDT 合约。需要先确认业务适用的收款规则，并完成真实小额验收及邮件送达检查，再开放主网收款。主网卡密发放所用的 `USDT_ISSUER` 是已有的启用管理员用户名。密钥保存在服务器 `.env`，钱包私钥或助记词无需接入。
+
 ## 验证
 
 ```bash
