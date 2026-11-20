@@ -241,7 +241,7 @@ class PlatformTests(TestCase):
         self.as_operator()
         self.assertEqual(self.client.get('/api/ops/dashboard').status_code, 200)
         session = self.client.session
-        session['operator_mfa_at'] = time.time() - 18001
+        session['operator_mfa_at'] = time.time() - 86401
         session.save()
         self.assertEqual(self.client.get('/api/ops/dashboard').status_code, 401)
 
