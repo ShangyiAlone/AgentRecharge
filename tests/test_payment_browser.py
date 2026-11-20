@@ -129,6 +129,55 @@ class PaymentContextTests(SimpleTestCase):
         with self.assertRaises(ValueError):
             browser.new_context()
 
+    @patch('scripts.fulfillment_browser.NativeChrome')
+    def test_release_cleans_data_and_keeps_chrome_for_the_next_order(self, native):
+        chromium = MagicMock()
+        raw = chromium.connect_over_cdp.return_value.contexts[0]
+        raw.cookies.return_value = []
+        native.return_value.endpoint.return_value = 'ws://127.0.0.1:12345/devtools/browser/synthetic'
+        native.return_value.process.poll.return_value = None
+        browser = PaymentBrowser(chromium, Path('/synthetic-profile'))
+        first = browser.new_context()
+        browser.release(first)
+        self.assertIsNone(browser.active)
+        raw.new_cdp_session.return_value.send.assert_any_call(
+            'Storage.clearDataForOrigin', {'origin': 'https://chatgpt.com', 'storageTypes': 'all'})
+        native.return_value.close.assert_not_called()  # The window stays open.
+        second = browser.new_context()
+        self.assertIs(second, first)  # Same open Chrome, no relaunch.
+        self.assertEqual(chromium.connect_over_cdp.call_count, 1)
+        native.return_value.start.assert_called_once_with(debugging=True)
+        browser.close()
+
+    @patch('scripts.fulfillment_browser.NativeChrome')
+    def test_release_ignores_foreign_context_and_blocks_concurrent_orders(self, native):
+        chromium = MagicMock()
+        raw = chromium.connect_over_cdp.return_value.contexts[0]
+        raw.cookies.return_value = []
+        browser = PaymentBrowser(chromium, Path('/synthetic-profile'))
+        browser.release(MagicMock())  # Not the active context: no-op.
+        self.assertIsNone(browser.active)
+        first = browser.new_context()
+        with self.assertRaises(ValueError):
+            browser.new_context()
+        browser.release(first)
+        self.assertIsNone(browser.active)
+
+    @patch('scripts.fulfillment_browser.NativeChrome')
+    def test_reuse_falls_back_to_relaunch_when_chrome_exits(self, native):
+        chromium = MagicMock()
+        raw = chromium.connect_over_cdp.return_value.contexts[0]
+        raw.cookies.return_value = []
+        native.return_value.endpoint.return_value = 'ws://127.0.0.1:12345/devtools/browser/synthetic'
+        browser = PaymentBrowser(chromium, Path('/synthetic-profile'))
+        first = browser.new_context()
+        browser.release(first)
+        native.return_value.process.poll.return_value = 1  # Chrome was closed externally.
+        second = browser.new_context()
+        self.assertIsNot(first, second)
+        self.assertEqual(chromium.connect_over_cdp.call_count, 2)
+        self.assertEqual(native.return_value.start.call_count, 2)
+
 
 class PaymentCommandTests(SimpleTestCase):
     def test_startup_reports_network_step_without_raw_error(self):
@@ -221,7 +270,7 @@ class PaymentCommandTests(SimpleTestCase):
             with self.assertRaises(KeyboardInterrupt):
                 run(api, 'payment')
         browser.new_context.assert_called_once()
-        context.close.assert_called()
+        browser.release.assert_called_once_with(context)
         browser.close.assert_called_once()
         heartbeat = events.index('ops/browser/heartbeat')
         claims = [index for index, path in enumerate(events) if path == 'ops/browser/claim']

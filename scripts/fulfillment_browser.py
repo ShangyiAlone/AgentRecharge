@@ -234,10 +234,12 @@ class PaymentContext:
 
 
 class PaymentBrowser:
-    """One persistent local Chrome context per order; never share concurrent orders."""
+    """One local Chrome kept open across orders; order data is cleaned between
+    orders and never shared by concurrent orders."""
     def __init__(self, chromium, profile):
         self.chromium, self.profile = chromium, profile
         self.active = None
+        self.session = None
         self.failed = False
         self.native = None
         self.connection = None
@@ -250,23 +252,52 @@ class PaymentBrowser:
             if self.native:
                 self.native.close()
 
+    def _reusable(self):
+        """The Chrome launched for the previous order is still running and reachable."""
+        if self.session is None or self.session.closed:
+            return False
+        if self.native is None or self.native.process is None or self.native.process.poll() is not None:
+            return False
+        try:
+            self.session.pages  # Accessing a dead CDP connection raises.
+        except Exception:
+            return False
+        return True
+
     def new_context(self, **_):
         if self.failed:
             raise ValueError('付款浏览器清理失败，请退出助手后重试。')
-        if self.active and not self.active.closed:
-            raise ValueError('付款浏览器一次只能处理一个订单。')
+        if self.active is not None:
+            if self.active.closed:
+                self.active = None  # The user closed the window; relaunch below.
+            else:
+                raise ValueError('付款浏览器一次只能处理一个订单。')
+        if self._reusable():
+            self.active = self.session
+            self.active.clear_order_data()
+            return self.active
         self.native = NativeChrome(self.profile)
         try:
             self.native.start(debugging=True)
             self.connection = self.chromium.connect_over_cdp(self.native.endpoint(), timeout=20000)
             context = self.connection.contexts[0]
-            self.active = PaymentContext(context, shutdown=self._shutdown)
+            self.active = self.session = PaymentContext(context, shutdown=self._shutdown)
             self.active.clear_order_data()
         except Exception:
             self.failed = True
             self._shutdown()
             raise
         return self.active
+
+    def release(self, context):
+        """订单结束：清理本单网站数据，但保持付款浏览器打开，下一单直接复用。"""
+        if self.active is not context:
+            return
+        self.active = None
+        try:
+            context.clear_order_data()
+        except Exception:
+            pass  # 浏览器已退出时 closed 标记会阻止复用；否则下一单开始时会重新清理。
 
     def close(self):
         try:
@@ -922,7 +953,7 @@ def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only
         print('诊断模式：建单响应、支付链接与支付页加载情况只显示在本终端，不回传服务器。')
     if browser_mode == 'payment':
         print('付款模式：复用本机 Google/付款设置，一次仅处理一单。')
-        print('订单结束或退出时清理网站会话；浏览器资料保存在本机 .payment-browser/，不执行付款。')
+        print('订单结束时清理本单网站会话，付款窗口保持打开，下一单直接复用该窗口；浏览器资料保存在本机 .payment-browser/，不执行付款。')
     else:
         print(f'临时模式（{browser_name}）：每单使用独立会话，订单结束后清理。Ctrl+C 结束并关闭全部临时窗口。')
         print('临时模式不保留 Google 登录或付款资料；如需常驻 Google 账号与自动填卡，先运行 --setup-payment-browser 配置一次，再用 --browser-mode payment 接单。')
@@ -940,7 +971,11 @@ def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only
                 for order_id, context, expires in contexts:
                     try:
                         current = api.request('ops/orders/'+order_id)['order']
-                        if not context.pages or expires <= time.time() or not current['credential_available'] or current['status'] != 'processing':
+                        done = (not context.pages or expires <= time.time()
+                                or not current['credential_available'] or current['status'] != 'processing')
+                        if done and browser_mode == 'payment':
+                            browser.release(context)  # 清理本单会话，付款窗口保持打开。
+                        elif done:
                             context.close()
                         else:
                             kept.append((order_id, context, expires))
@@ -948,7 +983,10 @@ def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only
                         context.close()
                         raise
                     except Exception:
-                        context.close()
+                        if browser_mode == 'payment':
+                            browser.release(context)
+                        else:
+                            context.close()
                 contexts = kept
                 if len(contexts) < capacity:
                     job = api.request('ops/browser/claim', {'agent_id': agent})['job']
@@ -988,7 +1026,10 @@ def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only
                                   else '向后台登记浏览器结果失败。')
                         print(f'订单打开失败：{reason} 助手未执行支付。')
                         if keep_context is not None:
-                            print('网页窗口已保留，可在窗口中手动继续本单；在后台登记本单结果后窗口会自动关闭，也可直接手动关闭窗口。')
+                            if browser_mode == 'payment':
+                                print('网页窗口已保留，可在窗口中手动继续本单；在后台登记本单结果后会清理本单页面，付款窗口保持打开。')
+                            else:
+                                print('网页窗口已保留，可在窗口中手动继续本单；在后台登记本单结果后窗口会自动关闭，也可直接手动关闭窗口。')
                         if isinstance(error, ApiError) and error.status in (401, 403):
                             raise
                     finally:
