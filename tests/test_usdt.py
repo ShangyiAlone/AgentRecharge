@@ -82,6 +82,7 @@ class CheckoutTests(TestCase):
 
     def test_tron_checks_amount_contract_and_window_then_retries_same_email(self):
         order = USDTCheckout.objects.get(pk=self.quote('tron-shasta').json()['id'])
+        self.assertEqual(order.contract, 'TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs')
         for payment in (
             self.tron_receipt(order, log(order, order.micro_amount + 1)),
             self.tron_receipt(order, dict(log(order, order.micro_amount), address='1' * 40)),
@@ -95,8 +96,11 @@ class CheckoutTests(TestCase):
             self.assertIsNone(order.txid)
 
         self.queue(order)
-        with patch('recharge.usdt_chain.post_json', return_value=self.tron_receipt(order, log(order, order.micro_amount))):
+        with patch('recharge.usdt_chain.post_json',
+                   return_value=self.tron_receipt(order, log(order, order.micro_amount))) as query:
             check_due_payments(timezone.now())
+            self.assertEqual(query.call_args.args[0],
+                             'https://api.shasta.trongrid.io/walletsolidity/gettransactioninfobyid')
         order.refresh_from_db()
         self.assertEqual(order.txid, TXID)
         self.assertEqual(RedeemCard.objects.count(), 0)

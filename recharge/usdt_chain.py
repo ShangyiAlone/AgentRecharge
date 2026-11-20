@@ -10,7 +10,7 @@ TRANSFER_TOPIC = 'ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3
 BASE58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
 CONTRACTS = {
     'tron': 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
-    'tron-shasta': 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf',
+    'tron-shasta': 'TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs',
     'bsc': '0x55d398326f99059ff775485246999027b3197955',
 }
 TRON_ENDPOINTS = {'tron': 'https://api.trongrid.io', 'tron-shasta': 'https://api.shasta.trongrid.io'}
