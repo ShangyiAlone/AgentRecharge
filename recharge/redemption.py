@@ -60,6 +60,14 @@ def parse_session(raw):
     # accessToken 必须保留：履约时以客户身份调用官方 checkout 接口创建 Stripe 支付单。
     bundle = {'email': email, 'account_id': account_id, 'expires': expiry.isoformat(),
               'plan_type': plan, 'accessToken': access}
+    regions = {}
+    for field in ('country', 'region', 'area'):
+        value = data.get(field)
+        if isinstance(value, str):
+            value = value.strip()
+            if 1 <= len(value) <= 80 and value.isprintable():
+                regions[field] = value
+    bundle['session_regions'] = regions
     if cookie:
         bundle['sessionToken'] = cookie
     return bundle
@@ -87,6 +95,7 @@ def order_json(order, operator=False):
         accounted = order.status == 'succeeded' and bool(order.cost_cents) and len(order.payment_reference or '') >= 6
         result.update(face_cents=order.card.face_cents, version=order.version,
                       login_mode=order.login_mode, plan_type=order.plan_type,
+                      session_regions=order.session_regions,
                       credential_available=bool(order.session_encrypted and order.credential_expires_at > timezone.now()),
                       credential_expires_at=order.credential_expires_at.isoformat(),
                       browser_status=order.browser_status, identity_verified=bool(order.browser_verified_at),
@@ -148,9 +157,11 @@ def submit_session(card_id, data):
     if not RedeemCard.objects.filter(pk=card.pk, status='active').update(status='redeemed'):
         raise Problem('卡密已使用。', 409)
     expires = min(parse_datetime(bundle['expires']), timezone.now() + timedelta(hours=settings.REDEMPTION_SESSION_HOURS))
+    session_regions = bundle.pop('session_regions')
     order = RedemptionOrder.objects.create(card=card, request_key=key, email_encrypted=encrypt(bundle['email']),
         identity_digest=identity, session_encrypted=encrypt(json.dumps(bundle)), credential_expires_at=expires,
-        login_mode='cookie' if bundle.get('sessionToken') else 'access_token', plan_type=bundle['plan_type'])
+        login_mode='cookie' if bundle.get('sessionToken') else 'access_token', plan_type=bundle['plan_type'],
+        session_regions=session_regions)
     audit(None, 'guest.redeemed', order, card=str(card.pk))
     return order
 

@@ -140,7 +140,10 @@ function renderOrder(){
  const o=state.detail;
  const canWork=['queued','processing'].includes(o.status);
  const canEdit=!o.assigned_to||o.assigned_to===state.operator.username;
- const accountRows=[[t('邮箱'),o.email],[t('Session 套餐'),o.plan_type],[t('面值'),money(o.face_cents)],
+ const regions=['country','region','area'].map(key=>o.session_regions?.[key]).filter(Boolean).join(' / ');
+ const billingRegion=regions?`${regions} (${t('Session 附带，未核实')})`:t('Session 未提供地区');
+ const accountRows=[[t('邮箱'),o.email],[t('Session 套餐'),o.plan_type],
+  [t('账单国家或地区'),billingRegion],[t('面值'),money(o.face_cents)],
   [t('接手管理员'),o.assigned_to||t('尚未接手')],[t('提交时间'),date(o.created_at)]];
  if(canWork)accountRows.push([t('登录资料可用至'),date(o.credential_expires_at)]);
  const browserTools=canWork?html`<h2>专用浏览器</h2>

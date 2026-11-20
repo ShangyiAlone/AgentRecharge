@@ -82,6 +82,30 @@ class GuestTests(TestCase):
         self.assertEqual(self.client.get('/api/redemption/state').json(),{})
         self.assertIn('csrf',self.client.get('/api/session').json())
 
+    def test_session_regions_are_recorded_only_for_admin_display(self):
+        legacy, _ = self.create_order()
+        operator = self.ops_client()
+        self.assertEqual(operator.get(f'/api/ops/orders/{legacy.pk}').json()['order']['session_regions'], {})
+
+        _, code = self.card()
+        self.post('redemption/verify', {'code': code})
+        regions = {'country': 'PH', 'region': 'Metro Manila', 'area': 'Manila'}
+        session = example_session() | regions | {'country': ' PH ', 'ip': '192.0.2.1', 'ua': 'Example Browser'}
+        payload = self.payload() | {'session_json': json.dumps(session)}
+        response = self.post('redemption/submit', payload)
+        self.assertEqual(response.status_code, 200)
+        order = response.json()['order']
+        self.assertNotIn('session_regions', order)
+        self.assertNotIn('session_regions', self.client.get('/api/redemption/state').json()['order'])
+        detail = operator.get(f"/api/ops/orders/{order['id']}").json()['order']
+        self.assertEqual(detail['session_regions'], regions)
+        stored_order = RedemptionOrder.objects.get(pk=order['id'])
+        self.assertNotIn('session_regions', json.loads(decrypt(stored_order.session_encrypted)))
+
+    def test_malformed_session_regions_are_ignored(self):
+        session = example_session() | {'country': {}, 'region': 'A' * 81, 'area': 'Metro\x00Manila'}
+        self.assertEqual(svc.parse_session(json.dumps(session))['session_regions'], {})
+
     def test_admin_page_noindex_and_mfa_protected(self):
         self.assertEqual(self.client.get('/admin')['X-Robots-Tag'],'noindex, nofollow, noarchive')
         self.assertEqual(self.client.get('/api/ops/dashboard').status_code,401)

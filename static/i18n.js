@@ -116,6 +116,24 @@
     "ایمیل یا account.id در Session نامعتبر است.",
     "The email or account.id in the Session is invalid."
   ],
+  "账单国家或地区": [
+    "Страна или регион оплаты",
+    "Краіна або рэгіён аплаты",
+    "کشور یا منطقه صورت‌حساب",
+    "Billing country or region"
+  ],
+  "Session 附带，未核实": [
+    "Из Session, без проверки",
+    "З Session, без праверкі",
+    "از Session، تأیید نشده",
+    "From Session, unverified"
+  ],
+  "Session 未提供地区": [
+    "Регион в Session не указан",
+    "Рэгіён у Session не пазначаны",
+    "منطقه در Session ذکر نشده است",
+    "No region supplied in Session"
+  ],
   "Session 套餐": [
     "Тариф в Session",
     "Тарыф у Session",

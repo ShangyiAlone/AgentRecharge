@@ -212,8 +212,13 @@ with sync_playwright() as p:
         page.locator('[data-action=close]').last.click()
         expect(page.locator('#language-select')).to_be_enabled()
         data['bad_address'] = True
+        order['session_regions'] = {'country': 'PH', 'region': 'Metro Manila', 'area': 'Manila'}
         page.locator('#admin-nav [data-section=orders]').click()
         page.locator('[data-action=order]').click()
+        billing_label = page.evaluate('I18N.t("账单国家或地区")')
+        source_label = page.evaluate('I18N.t("Session 附带，未核实")')
+        billing_row = page.locator('.detail-row').filter(has=page.get_by_text(billing_label, exact=True))
+        expect(billing_row.locator('strong')).to_have_text(f'PH / Metro Manila / Manila ({source_label})')
         page.locator('[data-action=retry-address]').wait_for()
         page.locator('#language-select').select_option(next_language)
         expected_error = page.evaluate('I18N.t("地址暂时获取失败，请稍后重试。")')

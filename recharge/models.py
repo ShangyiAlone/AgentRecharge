@@ -157,6 +157,7 @@ class RedemptionOrder(models.Model):
     login_mode = models.CharField(max_length=16, choices=[('cookie', '可尝试恢复'), ('access_token', '仅账户资料')])
     plan_type = models.CharField(max_length=40, blank=True)
     billing_region = models.CharField(max_length=80, blank=True, default='')
+    session_regions = models.JSONField(default=dict, blank=True)
     status = models.CharField(max_length=20, default='queued', choices=STATUS_CHOICES)
     assigned_to = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT)
     version = models.PositiveIntegerField(default=0)

@@ -13,6 +13,8 @@
 | `/api/redemption/state` | GET：本浏览器的已验证卡或订单状态，无 Session 凭证 |
 | `/api/redemption/reset` | POST：清除此浏览器的卡密许可与查询入口 |
 
+提交时可从 Session JSON 顶层读取 `country`、`region`、`area` 的文本值。有效值只在管理员订单资料的 `session_regions` 中返回，供参考。历史订单或缺少这些字段的订单返回空对象。
+
 JSON 需包含 `user.email`、UUID `account.id`、有效格式 `accessToken`、未来且带时区的 `expires`。可选 `sessionToken` 是网页登录 Cookie，不能用 accessToken 代替。只解析格式，不认证签名或令牌有效性。Cookie 与必要元数据在最终提交后加密保存，accessToken 不保存。
 
 同一建单请求网络重试复用 UUID；卡密不能生成多单。所有详情查询绑定浏览器 session，不接受 URL 中指定用户订单。
