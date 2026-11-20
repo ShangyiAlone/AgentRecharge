@@ -51,11 +51,16 @@ def catalog(request):
 def detail(request, pk):
     product = display_price(get_object_or_404(available_products(), pk=pk))
     usdt_network_labels = []
+    usdt_price_text = None
     if product.platform == 'GPT' and product.usdt_cents and product.sale_cents <= settings.MAX_ORDER_CENTS:
         usdt_network_labels = [USDT_NETWORK_LABELS[network] for network in networks()]
+        if usdt_network_labels:
+            units, cents = divmod(product.usdt_cents, 100)
+            usdt_price_text = f'{units}.{cents:02d}' if cents else str(units)
     return render(request, 'product_detail.html', {
         'product': product,
         'usdt_network_labels': usdt_network_labels,
+        'usdt_price_text': usdt_price_text,
     })
 
 

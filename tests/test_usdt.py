@@ -54,7 +54,9 @@ class CheckoutTests(TestCase):
     def test_disabled_or_blocked_checkout(self):
         with override_settings(USDT_MODE=''):
             self.assertEqual(self.quote('tron-shasta').status_code, 404)
-            self.assertNotContains(self.client.get(f'/products/{self.product.pk}'), '使用 USDT 付款')
+            detail = self.client.get(f'/products/{self.product.pk}')
+            self.assertNotContains(detail, '使用 USDT 付款')
+            self.assertNotContains(detail, 'detail-price-usdt')
         BlockedIP.objects.create(address='127.0.0.1', reason='synthetic')
         self.assertEqual(self.quote('tron-shasta').status_code, 403)
 
@@ -67,6 +69,16 @@ class CheckoutTests(TestCase):
             detail = self.client.get(url)
             self.assertContains(detail, 'TRON (TRC-20)')
             self.assertNotContains(detail, 'BSC (BEP-20)')
+
+    def test_product_shows_configured_usdt_price_alongside_cny(self):
+        url = f'/products/{self.product.pk}'
+        detail = self.client.get(url)
+        self.assertContains(detail, '99.00<small>CNY</small>')
+        self.assertContains(detail, '14 <small>USDT</small>')
+        Product.objects.filter(pk=self.product.pk).update(usdt_cents=10)
+        self.assertContains(self.client.get(url), '0.10 <small>USDT</small>')
+        Product.objects.filter(pk=self.product.pk).update(usdt_cents=None)
+        self.assertNotContains(self.client.get(url), 'detail-price-usdt')
 
     def test_quote_is_unique_and_private_and_requires_csrf(self):
         self.assertContains(self.client.get(f'/products/{self.product.pk}/usdt'), 'BNB Smart Chain (Testnet)')
