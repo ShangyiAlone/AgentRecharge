@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from recharge import redemption as svc
 from recharge.address_source import API_URL, fetch_ohio_address
+from recharge.geoip import lookup_ip
 from recharge.models import AuditEvent, BrowserAgent, BrowserPairing, Product, RedeemCard, RedemptionOrder
 from recharge.security import Problem, decrypt, digest, encrypt, totp_code
 from scripts.fulfillment_browser import Api, open_order, verified_identity, verify_access_token
@@ -94,8 +95,9 @@ class GuestTests(TestCase):
 
         _, code = self.card()
         self.post('redemption/verify', {'code': code})
-        regions = {'country': 'PH', 'region': 'Metro Manila', 'area': 'Manila'}
-        session = example_session() | regions | {'country': ' PH ', 'ip': '192.0.2.1', 'ua': 'Example Browser'}
+        regions = {'country': 'PH', 'region': 'Metro Manila', 'area': 'Manila',
+                   'ip': '61.245.11.124', 'ua': 'Example Browser/1.0'}
+        session = example_session() | regions | {'country': ' PH ', 'ip': ' 61.245.11.124 ', 'area': ' Manila '}
         payload = self.payload() | {'session_json': json.dumps(session)}
         response = self.post('redemption/submit', payload)
         self.assertEqual(response.status_code, 200)
@@ -108,8 +110,31 @@ class GuestTests(TestCase):
         self.assertNotIn('session_regions', json.loads(decrypt(stored_order.session_encrypted)))
 
     def test_malformed_session_regions_are_ignored(self):
-        session = example_session() | {'country': {}, 'region': 'A' * 81, 'area': 'Metro\x00Manila'}
+        session = example_session() | {'country': {}, 'region': 'A' * 81, 'area': 'Metro\x00Manila',
+                                       'ip': '999.999.1.1', 'ua': 12345}
         self.assertEqual(svc.parse_session(json.dumps(session))['session_regions'], {})
+        session = example_session() | {'ip': 'not-an-ip', 'ua': 'x' * 201}
+        self.assertEqual(svc.parse_session(json.dumps(session))['session_regions'], {})
+        session = example_session() | {'ip': ' 61.245.11.124 ', 'ua': 'Bad\x0bUA'}
+        self.assertEqual(svc.parse_session(json.dumps(session))['session_regions'], {'ip': '61.245.11.124'})
+
+    @patch('recharge.guest_views.lookup_ip')
+    def test_geoip_requires_current_admin_and_existing_order(self, lookup):
+        order, _ = self.create_order()
+        path = f'/api/ops/orders/{order.pk}/geoip'
+        self.assertEqual(self.client.get(path).status_code, 401)
+        self.assertEqual(self.ops_client(self.regular).get(path).status_code, 403)
+        c = self.ops_client()
+        self.assertEqual(c.get(f'/api/ops/orders/{uuid.uuid4()}/geoip').status_code, 404)
+        lookup.assert_not_called()
+        self.assertEqual(c.get(path).json(), {'geo': None})
+        lookup.assert_not_called()
+        RedemptionOrder.objects.filter(pk=order.pk).update(session_regions={'ip': '61.245.11.124', 'country': 'PH'})
+        lookup.return_value = {'country_code': 'PH', 'city': 'Manila'}
+        self.assertEqual(c.get(path).json(), {'geo': {'country_code': 'PH', 'city': 'Manila'}})
+        lookup.assert_called_once_with('61.245.11.124')
+        lookup.side_effect = Problem('账单 IP 归属地查询失败，请稍后重试。', 502)
+        self.assertEqual(c.get(path).status_code, 502)
 
     def test_admin_page_noindex_and_mfa_protected(self):
         self.assertEqual(self.client.get('/admin')['X-Robots-Tag'],'noindex, nofollow, noarchive')
@@ -627,6 +652,43 @@ class CompanionTests(TestCase):
         self.assertIn('checkout_session_id',text)
         self.assertIn('cs_live_5#fid=abc',text)
         self.assertIn('卡号输入字段：2 个',text)
+
+
+class GeoIpSourceTests(SimpleTestCase):
+    def payload(self):
+        return {'ip': '61.245.11.124', 'success': True, 'country_code': 'PH', 'country': 'Philippines',
+                'region': 'National Capital Region', 'city': 'Manila',
+                'connection': {'asn': 19970, 'isp': 'R&R Managed Telecom Services', 'org': 'Discard this'},
+                'latitude': 14.6, 'longitude': 120.98, 'flag': {'emoji': '🇵🇭'}, 'capital': 'Discard this'}
+
+    @patch('recharge.geoip.urllib.request.build_opener')
+    def test_only_geo_fields_are_returned_and_request_is_get(self, build_opener):
+        response = build_opener.return_value.open.return_value.__enter__.return_value
+        response.read.return_value = json.dumps(self.payload()).encode()
+        geo = lookup_ip('61.245.11.124')
+        self.assertEqual(geo, {'country_code': 'PH', 'country': 'Philippines',
+                               'region': 'National Capital Region', 'city': 'Manila',
+                               'isp': 'R&R Managed Telecom Services'})
+        args, kwargs = build_opener.return_value.open.call_args
+        self.assertEqual(args[0].full_url, 'https://ipwho.is/61.245.11.124')
+        self.assertIsNone(args[0].data)
+        self.assertEqual(kwargs['timeout'], 8)
+
+    @patch('recharge.geoip.urllib.request.build_opener')
+    def test_invalid_or_unavailable_source_returns_retryable_error(self, build_opener):
+        response = build_opener.return_value.open.return_value.__enter__.return_value
+        failed = self.payload(); failed['success'] = False
+        empty = self.payload(); empty['country_code'] = ''; empty['country'] = ''; empty['city'] = ''
+        for raw in [b'not json', b'[]', b'x' * 65537, json.dumps(failed).encode(), json.dumps(empty).encode()]:
+            with self.subTest(raw=raw[:40]):
+                response.read.return_value = raw
+                with self.assertRaises(Problem) as caught: lookup_ip('61.245.11.124')
+                self.assertEqual(caught.exception.status, 502)
+        with self.assertRaises(Problem) as caught: lookup_ip('not-an-ip')
+        self.assertEqual(caught.exception.status, 502)
+        build_opener.return_value.open.side_effect = TimeoutError('source unavailable')
+        with self.assertRaises(Problem) as caught: lookup_ip('61.245.11.124')
+        self.assertEqual(caught.exception.status, 502)
 
 
 class AddressSourceTests(SimpleTestCase):

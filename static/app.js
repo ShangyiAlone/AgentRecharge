@@ -9,7 +9,7 @@ const labelKeys={active:'未使用',redeemed:'已兑换',revoked:'已作废',que
 const labels=new Proxy(labelKeys,{get:(obj,key)=>t(obj[key]||key)});
 const badge=s=>html`<span class="badge ${esc(s)}">${esc(labels[s]||s)}</span>`;
 const section=new URLSearchParams(location.search).get('section');
-const state={csrf:'',operator:null,support:'',card:null,order:null,preview:null,requestKey:null,dashboard:null,tab:['overview','cards'].includes(section)?section:'orders',page:1,cardsPage:1,filter:'',detail:null,addresses:{},selectedOrders:new Map()};
+const state={csrf:'',operator:null,support:'',card:null,order:null,preview:null,requestKey:null,dashboard:null,tab:['overview','cards'].includes(section)?section:'orders',page:1,cardsPage:1,filter:'',detail:null,addresses:{},geoips:{},selectedOrders:new Map()};
 const MAX_SELECTED_ORDERS=200;
 let polling=null,visibleCode=false;
 async function api(path,body){
@@ -145,16 +145,27 @@ async function loadAddress(id){
  catch(error){state.addresses[id]={error:error.message};}
  if(state.detail?.id===id)renderOrder();
 }
+async function loadGeo(id){
+ state.geoips[id]={loading:true};
+ if(state.detail?.id===id)renderOrder();
+ try{state.geoips[id]={geo:(await api(html`ops/orders/${id}/geoip`)).geo};}
+ catch(error){state.geoips[id]={error:error.message};}
+ if(state.detail?.id===id)renderOrder();
+}
 function renderOrder(){
  const o=state.detail;
  const canWork=['queued','processing'].includes(o.status);
  const canEdit=!o.assigned_to||o.assigned_to===state.operator.username;
- const regions=['country','region','area'].map(key=>o.session_regions?.[key]).filter(Boolean).join(' / ');
- const billingRegion=regions?`${regions} (${t('Session 附带，未核实')})`:t('Session 未提供地区');
+ const meta=o.session_regions||{}, geo=state.geoips[o.id], source=t('Session 附带，未核实'), derived=t('由账单 IP 推断');
+ const metaText=keys=>{const value=keys.map(key=>meta[key]).filter(Boolean).join(' / ');return value?`${value} (${source})`:'';};
+ const ipRow=meta.ip?`${meta.ip}${geo?.geo?.isp?` (${geo.geo.isp})`:''}`:t('未提供');
+ const countryRow=metaText(['country'])||(geo?.geo&&(geo.geo.country_code||geo.geo.country)?`${geo.geo.country_code||geo.geo.country} (${derived})`:'');
+ const cityRow=metaText(['region','area'])||(geo?.geo?.city?`${geo.geo.city} (${derived})`:'');
  const accountRows=[[t('邮箱'),o.email],[t('Session 套餐'),o.plan_type],
-  [t('账单国家或地区'),billingRegion],[t('面值'),money(o.face_cents)],
+  [t('账单IP'),ipRow],[t('账单国家'),countryRow||t('未提供')],[t('账单城市'),cityRow||t('未提供')],[t('面值'),money(o.face_cents)],
   [t('接手管理员'),o.assigned_to||t('尚未接手')],[t('提交时间'),date(o.created_at)]];
  if(canWork)accountRows.push([t('登录资料可用至'),date(o.credential_expires_at)]);
+ const geoRetry=geo?.error?html`<button class="text-button" data-action="retry-geo">${t('重新查询账单 IP 归属地')}</button>`:'';
  const browserTools=canWork?html`<h2>专用浏览器</h2>
  ${!o.credential_available?html('<div class="notice">登录资料已过期或清理，不能再创建支付单。</div>'):''}
  <button class="button full" data-action="launch" ${!o.credential_available||!canEdit?'disabled':''}>创建支付单并打开支付页 →</button>
@@ -165,7 +176,7 @@ function renderOrder(){
  <button class="button secondary" data-action="transition" data-op="set_cost" ${canEdit?'':'disabled'}>编辑订单成本</button>`:'';
  $('#app').innerHTML=html`<button class="text-button detail-back" data-action="back-orders">← 返回订单列表</button>
  <div class="admin-heading"><div><h1>${esc(o.plan)}</h1><p class="muted mono">${esc(o.id)}</p></div>${badge(o.status)}</div>
- <div class="order-layout"><section class="panel"><h2>充值账户</h2>${details(accountRows)}${browserTools}</section>
+ <div class="order-layout"><section class="panel"><h2>充值账户</h2>${details(accountRows)}${geoRetry}${browserTools}</section>
  <section class="panel"><h2>处理订单</h2>
  ${o.status==='queued'&&canEdit?html('<button class="button full" data-action="transition" data-op="start">接手并开始处理</button>'):''}
  ${o.status==='processing'&&canEdit?html('<button class="button full" data-action="transition" data-op="complete">登记支付成功</button>'):''}
@@ -177,7 +188,7 @@ function renderOrder(){
  <button class="text-button full" data-action="refresh-detail">刷新状态</button></section></div>`;
 }
 async function loadAdmin(){const q=new URLSearchParams({page:state.page,cards_page:state.cardsPage,status:state.filter});state.dashboard=await api('ops/dashboard?'+q);renderAdmin();}
-async function loadOrder(id){state.detail=(await api('ops/orders/'+id)).order;renderAdmin();if(['queued','processing'].includes(state.detail.status)&&!state.addresses[id])await loadAddress(id);}
+async function loadOrder(id){state.detail=(await api('ops/orders/'+id)).order;renderAdmin();if(['queued','processing'].includes(state.detail.status)&&!state.addresses[id])await loadAddress(id);const meta=state.detail.session_regions||{};if(meta.ip&&!state.geoips[id])await loadGeo(id);}
 function amount(value){value=I18N.digits(value);if(!/^(0|[1-9]\d{0,6})(\.\d{1,2})?$/.test(value))throw new Error(t('金额格式不正确，最多两位小数。'));const [a,b='']=value.split('.');return Number(a)*100+Number(b.padEnd(2,'0'));}
 function field(label,name,placeholder='',type='text'){return html`<label class="field"><span>${esc(label)}</span><input name="${name}" type="${type}" required maxlength="120" placeholder="${esc(placeholder)}" autocomplete="off"></label>`;}
 async function action(el){const a=el.dataset.action;
@@ -201,6 +212,7 @@ async function action(el){const a=el.dataset.action;
  if(a==='order'){await loadOrder(el.dataset.id);return;}
  if(a==='back-orders'){state.detail=null;await loadAdmin();return;}
  if(a==='retry-address'){await loadAddress(state.detail.id);return;}
+ if(a==='retry-geo'){await loadGeo(state.detail.id);return;}
  if(a==='copy-address'){const address=state.addresses[state.detail.id]?.address;if(address){try{await navigator.clipboard.writeText(html`${address.street}\n${address.city}, ${address.state} ${address.postal_code}`);notify(t('地址已复制。'));}catch{notify(t('复制失败，请手动选中地址复制。'),true);}}return;}
  if(a==='refresh-detail'){await loadOrder(state.detail.id);return;}
  if(a==='generate'){

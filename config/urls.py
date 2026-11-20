@@ -27,6 +27,7 @@ urlpatterns = [
     path('api/ops/cards/<uuid:pk>/revoke', views.revoke),
     path('api/ops/orders/<uuid:pk>', views.detail),
     path('api/ops/orders/<uuid:pk>/address', views.order_address),
+    path('api/ops/orders/<uuid:pk>/geoip', views.order_geoip),
     path('api/ops/orders/<uuid:pk>/transition', views.transition),
     path('api/ops/orders/batch-close', views.batch_close),
     path('api/ops/orders/<uuid:pk>/launch', views.launch),

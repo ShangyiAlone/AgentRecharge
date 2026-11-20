@@ -13,7 +13,7 @@
 | `/api/redemption/state` | GET：本浏览器的已验证卡或订单状态，无 Session 凭证 |
 | `/api/redemption/reset` | POST：清除此浏览器的卡密许可与查询入口 |
 
-提交时可从 Session JSON 顶层读取 `country`、`region`、`area` 的文本值。有效值只在管理员订单资料的 `session_regions` 中返回，供参考。历史订单或缺少这些字段的订单返回空对象。
+提交时可从 Session JSON 顶层读取「卖号工具」夹带的元数据：文本值 `country`、`region`、`area`，以及合法 IP 格式的 `ip` 和可打印文本 `ua`。有效值只在管理员订单资料的 `session_regions` 中返回，供参考。历史订单或缺少这些字段的订单返回空对象。
 
 JSON 需包含 `user.email`、UUID `account.id`、有效格式 `accessToken`、未来且带时区的 `expires`。可选 `sessionToken` 是网页登录 Cookie，不能用 accessToken 代替。只解析格式，不认证签名或令牌有效性。Cookie 与必要元数据在最终提交后加密保存，accessToken 不保存。
 
@@ -32,6 +32,7 @@ JSON 需包含 `user.email`、UUID `account.id`、有效格式 `accessToken`、�
 | `/api/ops/cards/{id}/revoke` | POST：仅作废未兑换卡密 |
 | `/api/ops/orders/{id}` | GET：完整账户邮箱及处理信息，不返回令牌 |
 | `/api/ops/orders/{id}/address` | GET：获取 Ohio 地址，仅返回街道、城市、州及邮编；来源暂不可用时返回 502，可重试 |
+| `/api/ops/orders/{id}/geoip` | GET：查询订单 `session_regions.ip` 的归属地（国家/地区/城市/ISP，仅发送该 IP）；无 IP 返回 `geo:null`，来源暂不可用时返回 502，可重试 |
 | `/api/ops/orders/{id}/transition` | POST：`action`、整数 `version`、`confirmed:true` 与相应流水/金额/原因 |
 | `/api/ops/orders/batch-close` | POST：`orders:[{id,version},…]`、`confirmed:true`，最多 200 单。返回 `closed`、`failed` 及逐单 `results` |
 | `/api/ops/orders/{id}/launch` | POST：`version`、UUID `request_key`；需有会话 Cookie、有效资料和同账号在线助手 |

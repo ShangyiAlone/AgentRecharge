@@ -13,6 +13,7 @@ from django.views.decorators.http import require_GET
 from . import redemption as service
 from .address_source import fetch_ohio_address
 from .catalog_views import available_products
+from .geoip import lookup_ip
 from .models import RedeemCard, RedemptionOrder
 from .security import Problem, cents_field, password_field, text_field, throttle, verify_totp
 from .views import endpoint, ip, page_json
@@ -165,6 +166,15 @@ def order_address(request, data, pk):
     RedemptionOrder.objects.only('pk').get(pk=pk)
     throttle('ops_address', str(request.user.pk), 30, 600)
     return {'address': fetch_ohio_address()}
+
+@endpoint(['GET'], staff=True)
+def order_geoip(request, data, pk):
+    order = RedemptionOrder.objects.only('session_regions').get(pk=pk)
+    throttle('ops_geoip', str(request.user.pk), 30, 600)
+    address = (order.session_regions or {}).get('ip')
+    if not address:
+        return {'geo': None}
+    return {'geo': lookup_ip(address)}
 
 @endpoint(['POST'], staff=True)
 def transition(request, data, pk):

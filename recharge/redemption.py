@@ -1,4 +1,5 @@
 """Guest card redemption. No platform request is made while parsing a Session."""
+import ipaddress
 import json
 import re
 import secrets
@@ -60,6 +61,7 @@ def parse_session(raw):
     # accessToken 必须保留：履约时以客户身份调用官方 checkout 接口创建 Stripe 支付单。
     bundle = {'email': email, 'account_id': account_id, 'expires': expiry.isoformat(),
               'plan_type': plan, 'accessToken': access}
+    # 「卖号工具」可能夹带的元数据（ip/ua/country/region/area）：仅管理员侧展示，不进入履约流程。
     regions = {}
     for field in ('country', 'region', 'area'):
         value = data.get(field)
@@ -67,6 +69,17 @@ def parse_session(raw):
             value = value.strip()
             if 1 <= len(value) <= 80 and value.isprintable():
                 regions[field] = value
+    address = data.get('ip')
+    if isinstance(address, str):
+        try:
+            regions['ip'] = str(ipaddress.ip_address(address.strip()))
+        except ValueError:
+            pass
+    agent = data.get('ua')
+    if isinstance(agent, str):
+        agent = agent.strip()
+        if 1 <= len(agent) <= 200 and agent.isprintable():
+            regions['ua'] = agent
     bundle['session_regions'] = regions
     if cookie:
         bundle['sessionToken'] = cookie

@@ -75,10 +75,16 @@ def fixture_page(browser, language, locale, admin=False):
                 assert 'plan' not in payload and 'face_cents' not in payload
                 result = {'card': card | {'face_cents': 1234}, 'code': 'AR-' + 'F' * 40}
         elif path == '/api/ops/products': result = {'items': []}
+        elif path == '/api/ops/browser/pair/list': result = {'pairings': []}
         elif path.endswith('/address'):
             if data.get('bad_address'):
                 return route.fulfill(status=502, json={'error': '地址暂时获取失败，请稍后重试。'})
             result = {'address': {'street': '123 Example St', 'city': 'Columbus', 'state': 'OH', 'state_full': 'Ohio', 'postal_code': '43215'}}
+        elif path.endswith('/geoip'):
+            if data.get('bad_geo'):
+                return route.fulfill(status=502, json={'error': '账单 IP 归属地查询失败，请稍后重试。'})
+            result = {'geo': {'country_code': 'PH', 'country': 'Philippines', 'region': 'National Capital Region',
+                              'city': 'Manila', 'isp': 'Synthetic Telecom'}}
         elif path.endswith('/transition'):
             expected_cost = 1250 if payload['action'] == 'set_cost' else 1234
             assert payload['cost_cents'] == expected_cost and payload['version'] == order['version']
@@ -212,21 +218,31 @@ with sync_playwright() as p:
         page.locator('[data-action=close]').last.click()
         expect(page.locator('#language-select')).to_be_enabled()
         data['bad_address'] = True
-        order['session_regions'] = {'country': 'PH', 'region': 'Metro Manila', 'area': 'Manila'}
+        data['bad_geo'] = True
+        order['session_regions'] = {'country': 'PH', 'region': 'Metro Manila', 'area': 'Manila',
+                                    'ip': '61.245.11.124', 'ua': 'Example Browser/1.0'}
         page.locator('#admin-nav [data-section=orders]').click()
         page.locator('[data-action=order]').click()
-        billing_label = page.evaluate('I18N.t("账单国家或地区")')
         source_label = page.evaluate('I18N.t("Session 附带，未核实")')
-        billing_row = page.locator('.detail-row').filter(has=page.get_by_text(billing_label, exact=True))
-        expect(billing_row.locator('strong')).to_have_text(f'PH / Metro Manila / Manila ({source_label})')
+        ip_row = page.locator('.detail-row').filter(has=page.get_by_text(page.evaluate('I18N.t("账单IP")'), exact=True))
+        expect(ip_row.locator('strong')).to_contain_text('61.245.11.124')
+        country_row = page.locator('.detail-row').filter(has=page.get_by_text(page.evaluate('I18N.t("账单国家")'), exact=True))
+        expect(country_row.locator('strong')).to_have_text(f'PH ({source_label})')
+        city_row = page.locator('.detail-row').filter(has=page.get_by_text(page.evaluate('I18N.t("账单城市")'), exact=True))
+        expect(city_row.locator('strong')).to_have_text(f'Metro Manila / Manila ({source_label})')
         page.locator('[data-action=retry-address]').wait_for()
         page.locator('#language-select').select_option(next_language)
         expected_error = page.evaluate('I18N.t("地址暂时获取失败，请稍后重试。")')
         expect(page.locator('[data-action=retry-address]').locator('..').locator('[role=alert]')).to_have_text(expected_error)
+        expect(page.locator('[data-action=retry-geo]')).to_have_text(page.evaluate('I18N.t("重新查询账单 IP 归属地")'))
         page.locator('#language-select').select_option(language)
         data['bad_address'] = False
         page.locator('[data-action=retry-address]').click()
         page.locator('[data-action=copy-address]').wait_for()
+        data['bad_geo'] = False
+        page.locator('[data-action=retry-geo]').click()
+        expect(ip_row.locator('strong')).to_have_text('61.245.11.124 (Synthetic Telecom)')
+        expect(country_row.locator('strong')).to_have_text(f'PH ({source_label})')
         no_chinese(page, '#app', language)
         for width in (1280, 390):
             page.set_viewport_size({'width': width, 'height': 1000})
