@@ -42,6 +42,8 @@
     $('usdt-network').textContent = result.network;
     $('usdt-amount').textContent = amount + ' USDT';
     $('usdt-id').textContent = result.id;
+    $('usdt-email').textContent = result.email || '';
+    $('usdt-email-row').hidden = !result.email;
     $('usdt-expiry').textContent = new Date(result.expires_at).toLocaleString(I18N.locale);
     $('usdt-address').value = result.address;
     $('usdt-contract').value = result.contract;

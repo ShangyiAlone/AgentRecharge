@@ -3,10 +3,11 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import Client, TestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from recharge.models import BlockedIP, Product, RedeemCard, USDTCheckout
+from recharge.card_mail import CARD_TEMPLATE_VERSION, card_delivery
 from recharge.usdt import check_due_payments, send_due_mail
 from recharge.usdt_chain import ChainUnavailable, TRANSFER_TOPIC, address_hex
 
@@ -64,8 +65,12 @@ class CheckoutTests(TestCase):
         first = self.quote('tron-shasta').json()
         second = self.quote('tron-shasta').json()
         self.assertNotEqual(first['amount'], second['amount'])
-        self.assertEqual(Client().get(f'/api/usdt/orders/{first["id"]}').status_code, 404)
-        self.assertNotIn('qa@example.test', USDTCheckout.objects.get(pk=first['id']).email_encrypted)
+        route = f'/api/usdt/orders/{first["id"]}'
+        self.assertEqual(first['email'], 'qa@example.test')
+        self.assertEqual(self.client.get(route).json()['email'], first['email'])
+        self.assertEqual(Client().get(route).status_code, 404)
+        self.assertNotIn(first['email'], USDTCheckout.objects.get(pk=first['id']).email_encrypted)
+        self.assertNotIn(first['email'], self.client.session['usdt_order_recipients'][first['id']])
 
     def test_active_order_exposes_address_qr_until_expiry_or_confirmation(self):
         for network in ('tron-shasta', 'bsc-testnet'):
@@ -112,11 +117,29 @@ class CheckoutTests(TestCase):
             self.assertEqual(send.call_count, 2)
             self.assertEqual(send.call_args_list[0], send.call_args_list[1])
             self.assertIn('TEST-', send.call_args.args[1]['text'])
+            self.assertIn('仅供测试', send.call_args.args[1]['html'])
+            self.assertNotIn('/redeem', send.call_args.args[1]['html'])
+            self.assertIn('/static/products/chatgpt-email.jpg', send.call_args.args[1]['html'])
             self.assertEqual(send.call_args.args[2]['User-Agent'], 'AgentRecharge/1.0')
         order.refresh_from_db()
         self.assertEqual(order.mail_id, 'resend-test')
         self.assertEqual(order.code_encrypted, '')
         self.assertEqual(order.email_encrypted, '')
+        self.assertEqual(self.client.get(f'/api/usdt/orders/{order.pk}').json()['email'], 'qa@example.test')
+
+    def test_mail_retry_already_started_before_upgrade_keeps_original_body(self):
+        order = USDTCheckout.objects.get(pk=self.quote('tron-shasta').json()['id'])
+        self.queue(order)
+        with patch('recharge.usdt_chain.confirmed_payment', return_value=True):
+            check_due_payments(timezone.now())
+        USDTCheckout.objects.filter(pk=order.pk).update(mail_started_at=timezone.now())
+        with patch('recharge.usdt_chain.post_json', return_value={'id': 'legacy-retry'}) as send:
+            send_due_mail(timezone.now())
+        payload = send.call_args.args[1]
+        self.assertNotIn('html', payload)
+        self.assertEqual(payload['text'], f'订单 / Order: {order.pk}\n'
+                                          f'卡密 / Code: TEST-{order.pk.hex.upper()}\n'
+                                          '仅供测试 / Test only.\n')
 
     def test_bsc_requires_finalized_matching_block_and_token_precision(self):
         order = USDTCheckout.objects.get(pk=self.quote('bsc-testnet').json()['id'])
@@ -153,3 +176,15 @@ class CheckoutTests(TestCase):
         self.assertIsNotNone(first.card_id)
         self.assertTrue(other.payment_mismatch)
         self.assertEqual(RedeemCard.objects.count(), 1)
+
+
+@override_settings(APP_ORIGIN='https://shop.example.test')
+class CardMailTemplateTests(SimpleTestCase):
+    def test_real_card_delivery_escapes_product_name_and_includes_redemption_link(self):
+        message = card_delivery(product_name='GPT <Plus>', order_id='order-preview', card_code='AR-SAMPLE',
+                                test_only=False, version=CARD_TEMPLATE_VERSION)
+        self.assertIn('GPT &lt;Plus&gt;', message['html'])
+        self.assertIn('GPT <Plus>', message['text'])
+        self.assertIn('href="https://shop.example.test/redeem"', message['html'])
+        self.assertIn('https://shop.example.test/redeem', message['text'])
+        self.assertNotIn('仅供测试', message['html'])

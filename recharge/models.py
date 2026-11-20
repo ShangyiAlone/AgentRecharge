@@ -208,6 +208,7 @@ class USDTCheckout(models.Model):
     card = models.OneToOneField(RedeemCard, null=True, on_delete=models.PROTECT)
     code_encrypted = models.TextField(blank=True)
     confirmed_at = models.DateTimeField(null=True)
+    mail_template_version = models.PositiveSmallIntegerField(default=0)
     mail_started_at = models.DateTimeField(null=True)
     mail_retry_at = models.DateTimeField(null=True, db_index=True)
     mail_id = models.CharField(max_length=64, blank=True)

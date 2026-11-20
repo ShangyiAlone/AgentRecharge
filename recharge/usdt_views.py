@@ -18,7 +18,7 @@ from django.views.decorators.http import require_GET
 
 from .catalog_views import available_products
 from .models import USDTCheckout
-from .security import Problem, text_field, throttle
+from .security import Problem, decrypt, text_field, throttle
 from .usdt import CHECK_PERIOD, create_quote, networks
 from .views import endpoint, ip
 
@@ -61,8 +61,17 @@ def create(request, data, pk):
     if not isinstance(network, str):
         raise Problem('请选择付款网络。')
     order = create_quote(eligible_products().get(pk=pk), network, email)
-    request.session['usdt_orders'] = [str(order.pk), *request.session.get('usdt_orders', [])[:19]]
-    return state_json(order)
+    order_id = str(order.pk)
+    recent = request.session.get('usdt_orders', [])[:19]
+    saved = request.session.get('usdt_order_recipients', {})
+    request.session['usdt_orders'] = [order_id, *recent]
+    # The worker clears the delivery address after sending. Keep an encrypted
+    # copy scoped to the browser session so buyers can still check their receipt.
+    request.session['usdt_order_recipients'] = {
+        **{key: saved[key] for key in recent if key in saved},
+        order_id: order.email_encrypted,
+    }
+    return state_json(order, request.session)
 
 
 @lru_cache(maxsize=32)
@@ -72,7 +81,8 @@ def address_qr(address):
     return 'data:image/png;base64,' + b64encode(image.getvalue()).decode('ascii')
 
 
-def state_json(order):
+@sensitive_variables('recipient')
+def state_json(order, session):
     before_deadline = order.expires_at > timezone.now()
     if order.mail_id:
         status = 'sent'
@@ -87,10 +97,12 @@ def state_json(order):
     else:
         status = 'awaiting'
     units, fraction = divmod(order.micro_amount, 1_000_000)
+    recipient = order.email_encrypted or session.get('usdt_order_recipients', {}).get(str(order.pk))
     return {
         'id': str(order.pk), 'expires_at': order.expires_at, 'status': status,
         'network': NETWORK_LABELS[order.network], 'address': order.address,
         'contract': order.contract, 'amount': f'{units}.{fraction:06d}',
+        'email': decrypt(recipient) if recipient else None,
         'address_qr': address_qr(order.address) if (
             before_deadline and status in ('awaiting', 'mismatch') and order.network in networks()
         ) else None,
@@ -102,7 +114,7 @@ def order_status(request, data, pk):
     if str(pk) not in request.session.get('usdt_orders', []):
         raise Problem('订单不存在。', 404)
     if request.method == 'GET':
-        return state_json(USDTCheckout.objects.get(pk=pk))
+        return state_json(USDTCheckout.objects.get(pk=pk), request.session)
     throttle('usdt_confirm_ip', ip(request), 20, 600)
     supplied = data.get('txid')
     if not isinstance(supplied, str) or not re.fullmatch(r'(?:0x)?[0-9a-fA-F]{64}', supplied.strip(), re.I):
@@ -111,11 +123,11 @@ def order_status(request, data, pk):
     with transaction.atomic():
         order = USDTCheckout.objects.select_for_update().get(pk=pk)
         if order.txid or order.candidate_txid == txid:
-            return state_json(order)
+            return state_json(order, request.session)
         if order.network not in networks() or timezone.now() > order.expires_at + CHECK_PERIOD:
             raise Problem('订单已超过自动核对期限，请联系客服。', 409)
         order.candidate_txid = txid
         order.check_at = timezone.now()
         order.payment_mismatch = False
         order.save(update_fields=['candidate_txid', 'check_at', 'payment_mismatch'])
-    return state_json(order)
+    return state_json(order, request.session)

@@ -1,0 +1,14 @@
+{% autoescape off %}AgentRecharge · {{ product_name }}
+{% if test_only %}
+你的测试卡密已生成 · Test only
+此卡密仅用于验收发信流程。
+{% else %}
+你的卡密已送达。复制下方卡密，到兑换页使用。
+{% endif %}
+卡密 / Redemption code: {{ card_code }}
+订单编号 / Order ID: {{ order_id }}
+{% if not test_only %}
+前往兑换 / Redeem: {{ redeem_url }}
+{% endif %}
+需要帮助？请到商品页联系商家，并提供订单编号。
+{{ store_url }}{% endautoescape %}

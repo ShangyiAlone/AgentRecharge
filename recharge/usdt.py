@@ -10,6 +10,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from . import usdt_chain
+from .card_mail import CARD_TEMPLATE_VERSION, card_delivery
 from .models import USDTCheckout
 from .redemption import generate_card
 from .security import Problem, decrypt, encrypt
@@ -152,18 +153,19 @@ def send_due_mail(now):
         if now - started >= MAIL_RETRY_PERIOD:
             USDTCheckout.objects.filter(pk=order.pk, mail_retry_at=order.mail_retry_at).update(mail_retry_at=None)
             continue
+        # Resend requires the same body on every retry with the same idempotency key.
+        version = order.mail_template_version if order.mail_started_at else CARD_TEMPLATE_VERSION
         if not USDTCheckout.objects.filter(pk=order.pk, mail_retry_at=order.mail_retry_at, mail_id='').update(
-            mail_started_at=started, mail_retry_at=now + timedelta(minutes=2)
+            mail_started_at=started, mail_retry_at=now + timedelta(minutes=2), mail_template_version=version
         ):
             continue
         try:
             result = usdt_chain.post_json('https://api.resend.com/emails', {
                 'from': settings.USDT_MAIL_FROM,
                 'to': [decrypt(order.email_encrypted)],
-                'subject': f'AgentRecharge · {order.product_name}',
-                'text': (f'订单 / Order: {order.pk}\n卡密 / Code: {decrypt(order.code_encrypted)}\n'
-                         + ('仅供测试 / Test only.\n' if order.card_id is None else
-                            f'兑换 / Redeem: {settings.APP_ORIGIN}/redeem\n')),
+                **card_delivery(product_name=order.product_name, order_id=order.pk,
+                                card_code=decrypt(order.code_encrypted), test_only=order.card_id is None,
+                                version=version, cover_path='products/chatgpt-email.jpg'),
             }, {
                 'Authorization': 'Bearer ' + settings.RESEND_API_KEY,
                 'Idempotency-Key': f'usdt-order/{order.pk}',
