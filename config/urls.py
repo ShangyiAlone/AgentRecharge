@@ -33,4 +33,6 @@ urlpatterns = [
     path('api/ops/browser/register', views.agent_register),
     path('api/ops/browser/heartbeat', views.agent_heartbeat),
     path('api/ops/browser/claim', views.agent_claim), path('api/ops/browser/report', views.agent_report),
+    path('api/ops/browser/pair/start', views.pair_start), path('api/ops/browser/pair/wait', views.pair_wait),
+    path('api/ops/browser/pair/list', views.pair_list), path('api/ops/browser/pair/approve', views.pair_approve),
 ]

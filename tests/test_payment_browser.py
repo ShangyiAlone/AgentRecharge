@@ -3,6 +3,7 @@ import os
 import tempfile
 import sys
 import types
+import urllib.error
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -11,8 +12,8 @@ from unittest.mock import MagicMock, call, patch
 from django.test import SimpleTestCase
 
 from scripts.fulfillment_browser import (
-    OrderOpenError, PaymentBrowser, PaymentContext, google_host, open_order,
-    main, payment_profile_lock, prepare_payment_profile, run, NativeChrome, setup_payment_browser,
+    ApiError, OrderOpenError, PaymentBrowser, PaymentContext, google_host, open_order,
+    main, payment_profile_lock, prepare_payment_profile, run, NativeChrome, setup_payment_browser, startup_request,
 )
 
 
@@ -130,6 +131,21 @@ class PaymentContextTests(SimpleTestCase):
 
 
 class PaymentCommandTests(SimpleTestCase):
+    def test_startup_reports_network_step_without_raw_error(self):
+        api = MagicMock()
+        api.request.side_effect = urllib.error.URLError(TimeoutError('synthetic private detail'))
+        with self.assertRaisesMessage(SystemExit, '注册浏览器助手失败：连接超时。') as error:
+            startup_request(api, '注册浏览器助手', 'ops/browser/register', {})
+        self.assertNotIn('synthetic private detail', str(error.exception))
+
+    def test_startup_preserves_login_http_status(self):
+        api = MagicMock()
+        api.request.side_effect = ApiError(401, '管理员账号、密码或动态验证码错误。')
+        with self.assertRaises(ApiError) as error:
+            startup_request(api, '管理员登录', 'admin/login', {})
+        self.assertEqual(error.exception.status, 401)
+        self.assertEqual(error.exception.message, '管理员登录失败：管理员账号、密码或动态验证码错误')
+
     def playwright_module(self):
         factory = MagicMock()
         module = types.ModuleType('playwright.sync_api')
@@ -168,6 +184,7 @@ class PaymentCommandTests(SimpleTestCase):
                'sessionToken': 'synthetic-session',
                'expires': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
         api, browser, context, page = MagicMock(), MagicMock(), MagicMock(), MagicMock()
+        api.server = 'https://example.test'
         browser.new_context.return_value = context
         context.new_page.return_value = page
         context.pages = [page]
@@ -179,6 +196,10 @@ class PaymentCommandTests(SimpleTestCase):
 
         def request(path, data=None):
             events.append(path)
+            if path == 'ops/browser/pair/start':
+                return {'pair_id': 'synthetic-pair', 'code': '543216'}
+            if path == 'ops/browser/pair/wait':
+                return {'status': 'approved', 'token': 'synthetic-agent-token', 'agent_id': 'synthetic-agent'}
             if path == 'ops/browser/register':
                 return {'agent_id': 'synthetic-agent'}
             if path == 'ops/browser/claim':
@@ -192,11 +213,11 @@ class PaymentCommandTests(SimpleTestCase):
 
         api.request.side_effect = request
         with patch.dict(sys.modules, modules), \
-                patch('builtins.input', return_value='synthetic-operator'), \
-                patch('scripts.fulfillment_browser.getpass.getpass', return_value='synthetic-credential'), \
+                tempfile.TemporaryDirectory() as home, \
+                patch('scripts.fulfillment_browser.AGENT_TOKEN_PATH', os.path.join(home, 'agent-token.json')), \
                 patch('scripts.fulfillment_browser.payment_profile_lock', return_value=nullcontext(Path('/synthetic-profile'))), \
                 patch('scripts.fulfillment_browser.PaymentBrowser', return_value=browser), \
-                patch('builtins.print'):
+                patch('scripts.fulfillment_browser.time.sleep'), patch('builtins.print'):
             with self.assertRaises(KeyboardInterrupt):
                 run(api, 'payment')
         browser.new_context.assert_called_once()
@@ -216,9 +237,14 @@ class PaymentCommandTests(SimpleTestCase):
         jobs = iter([{'id': 'first-launch', 'order_id': 'first-order'},
                      {'id': 'next-launch', 'order_id': 'next-order'}])
         api = MagicMock()
+        api.server = 'https://example.test'
         reports = []
 
         def request(path, data=None):
+            if path == 'ops/browser/pair/start':
+                return {'pair_id': 'synthetic-pair', 'code': '543216'}
+            if path == 'ops/browser/pair/wait':
+                return {'status': 'approved', 'token': 'synthetic-agent-token', 'agent_id': 'synthetic-agent'}
             if path == 'ops/browser/register':
                 return {'agent_id': 'synthetic-agent'}
             if path == 'ops/browser/claim':
@@ -237,8 +263,8 @@ class PaymentCommandTests(SimpleTestCase):
         next_browser.is_connected.return_value = True
         expiry = (datetime.now(timezone.utc) + timedelta(hours=1)).timestamp()
         with patch.dict(sys.modules, modules), \
-                patch('builtins.input', return_value='synthetic-operator'), \
-                patch('scripts.fulfillment_browser.getpass.getpass', return_value='synthetic-credential'), \
+                tempfile.TemporaryDirectory() as home, \
+                patch('scripts.fulfillment_browser.AGENT_TOKEN_PATH', os.path.join(home, 'agent-token.json')), \
                 patch('scripts.fulfillment_browser.open_order', side_effect=[
                     (first_browser.new_context.return_value, expiry),
                     (next_browser.new_context.return_value, expiry),

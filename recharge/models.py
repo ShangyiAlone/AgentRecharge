@@ -181,8 +181,21 @@ class RedemptionOrder(models.Model):
 class BrowserAgent(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     operator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    session_digest = models.CharField(max_length=64)
+    token_hash = models.CharField(max_length=64, unique=True)
     last_seen_at = models.DateTimeField(auto_now=True)
+
+
+class BrowserPairing(models.Model):
+    """Pending assistant pairing: the local device shows the code, an operator
+    approves it in the admin UI, and the token is delivered to the device once."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    code = models.CharField(max_length=6)
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE)
+    token_encrypted = models.CharField(max_length=512, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    approved_at = models.DateTimeField(null=True, blank=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)
 
 
 class BlockedIP(models.Model):

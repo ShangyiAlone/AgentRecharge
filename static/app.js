@@ -23,7 +23,16 @@ async function api(path,body){
 }
 function notify(text,error=false){const el=document.createElement('div');el.className='toast'+(error?' error':'');el.textContent=text;($('#modal').open?$('#modal-content'):$('#toasts')).append(el);setTimeout(()=>el.remove(),7000);}
 function modal(title,sub,content){$('#modal-content').innerHTML=html`<div class="modal-body"><div class="modal-heading"><div><h2 id="modal-title">${esc(title)}</h2><p>${esc(sub)}</p></div><button type="button" class="icon-button" data-action="close" aria-label="关闭对话框">×</button></div>${content}</div>`;if(!$('#modal').open)$('#modal').showModal();I18N.lock(true);}
-function closeModal(){if(visibleCode&&!$('#code-saved')?.checked){notify(t('请先复制并安全保存卡密，再勾选保存确认。'),true);return;}visibleCode=false;$('#modal').close();$('#modal-content').replaceChildren();I18N.lock(false);}
+let pairTimer=null;
+function closeModal(){if(visibleCode&&!$('#code-saved')?.checked){notify(t('请先复制并安全保存卡密，再勾选保存确认。'),true);return;}visibleCode=false;clearInterval(pairTimer);pairTimer=null;$('#modal').close();$('#modal-content').replaceChildren();I18N.lock(false);}
+async function loadPairings(){
+ const box=$('#pair-box');if(!box)return;
+ try{
+  const data=await api('ops/browser/pair/list',{});
+  if(!$('#pair-box'))return;
+  box.innerHTML=data.pairings.length?html`<div class="pair-list">${data.pairings.map(p=>html`<div class="pair-row"><span class="pair-code">${esc(p.code)}</span><button class="button secondary small" data-action="pair-approve" data-id="${esc(p.pair_id)}">${esc(t('确认配对'))}</button></div>`).join('')}</div>`:`<p class="muted">${esc(t('暂无等待确认的助手。'))}</p>`;
+ }catch(e){if($('#pair-box'))box.innerHTML=`<p class="muted">${esc(e.message)}</p>`;}
+}
 function errorBox(form,message){const box=$('[data-error]',form);if(box){box.innerHTML=html`<div class="notice error" role="alert">${esc(message)}</div>`;}else notify(message,true);}
 function details(rows){return html`<div class="detail-list">${rows.map(([k,v])=>html`<div class="detail-row"><span>${esc(k)}</span><strong><bdi dir="auto">${esc(v)}</bdi></strong></div>`).join('')}</div>`;}
 function loading(){return html('<div class="loading">正在载入…</div>');}
@@ -218,7 +227,8 @@ async function action(el){const a=el.dataset.action;
  }
  if(a==='copy'){try{await Promise.race([navigator.clipboard.writeText($('#code-output').textContent),new Promise((_,reject)=>setTimeout(reject,2500))]);notify(t('已复制。请通过私密渠道交付卡密。'));}catch{notify(t('请手动选中完整卡密复制。'),true);}return;}
  if(a==='revoke'){modal(t('作废未使用卡密'),t('作废后无法兑换。已兑换卡密只能从订单处理退款。'),html`<form id="revoke-form" data-id="${el.dataset.id}"><label class="checkbox"><input type="checkbox" required><span>确认作废该卡密。</span></label><div data-error></div><button class="button full danger" type="submit">确认作废</button></form>`);return;}
- if(a==='assistant-help'){modal(t('连接管理员浏览器助手'),t('在本机项目目录运行；需要安装 Chrome。'),html`<p class="muted">首次使用安装浏览器依赖：</p><pre>uv pip install --python .venv/bin/python --require-hashes -r requirements-browser.txt</pre><h3>付款专用浏览器</h3><p class="muted">先关闭旧的助手和付款窗口。首次配置直接打开普通独立 Chrome（不连接自动化助手），在新窗口里手动登录 Google、设置付款方式，然后关闭整个窗口。无需把账号、密码或银行卡写入配置文件。如开启同步，仅启用所需付款资料，不同步订单历史和标签页。</p><pre>.venv/bin/python scripts/fulfillment_browser.py --setup-payment-browser</pre><p class="muted">日常启动（一次处理一单）：</p><pre>.venv/bin/python scripts/fulfillment_browser.py --server https://ai.ringguard.app --browser-mode payment</pre><p class="muted">付款模式启动同一份 Chrome 资料，通过本机随机端口连接，复用 Google/付款设置。订单网站会话在启动、结束和退出时清理；本单处理结束并登记后，再打开下一单。Google 登录和自动填卡是否可用，以实际浏览器为准。</p><h3>临时浏览器</h3><p class="muted">每单独立临时窗口，不保留 Google/付款资料：</p><pre>.venv/bin/python scripts/fulfillment_browser.py --server https://ai.ringguard.app</pre><p class="muted">助手可在登录有效期内持续接单。管理员验证有效期为 24 小时，到期后需要重新登录。</p>`);return;}
+ if(a==='assistant-help'){modal(t('连接管理员浏览器助手'),t('在本机项目目录运行；需要安装 Chrome。'),html`<p class="muted">首次使用安装浏览器依赖：</p><pre>uv pip install --python .venv/bin/python --require-hashes -r requirements-browser.txt</pre><h3>配对新助手</h3><p class="muted">助手启动后会显示 6 位配对码并在下方等待确认，核对两端一致后点击确认。凭据只保存在助手本机，之后启动无需输入密码或动态验证码。</p><div id="pair-box">${loading()}</div><h3>付款专用浏览器</h3><p class="muted">先关闭旧的助手和付款窗口。首次配置直接打开普通独立 Chrome（不连接自动化助手），在新窗口里手动登录 Google、设置付款方式，然后关闭整个窗口。无需把账号、密码或银行卡写入配置文件。如开启同步，仅启用所需付款资料，不同步订单历史和标签页。</p><pre>.venv/bin/python scripts/fulfillment_browser.py --setup-payment-browser</pre><p class="muted">日常启动（一次处理一单）：</p><pre>.venv/bin/python scripts/fulfillment_browser.py --server https://ai.ringguard.app --browser-mode payment</pre><p class="muted">付款模式启动同一份 Chrome 资料，通过本机随机端口连接，复用 Google/付款设置。订单网站会话在启动、结束和退出时清理；本单处理结束并登记后，再打开下一单。Google 登录和自动填卡是否可用，以实际浏览器为准。</p><h3>临时浏览器</h3><p class="muted">每单独立临时窗口，不保留 Google/付款资料：</p><pre>.venv/bin/python scripts/fulfillment_browser.py --server https://ai.ringguard.app</pre>`);clearInterval(pairTimer);loadPairings();pairTimer=setInterval(loadPairings,4000);return;}
+ if(a==='pair-approve'){await api('ops/browser/pair/approve',{pair_id:el.dataset.id});notify(t('已确认配对。请回到助手终端查看连接结果。'));loadPairings();return;}
  if(a==='launch'){await api(html`ops/orders/${state.detail.id}/launch`,{version:state.detail.version,request_key:crypto.randomUUID()});notify(t('任务已交给本机助手。请核对打开窗口中的账户后手动付款。'));await loadOrder(state.detail.id);return;}
  if(a==='transition'){
   const op=el.dataset.op;

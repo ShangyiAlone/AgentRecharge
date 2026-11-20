@@ -13,8 +13,8 @@ from django.views.decorators.http import require_GET
 from . import redemption as service
 from .address_source import fetch_ohio_address
 from .catalog_views import available_products
-from .models import BrowserAgent, RedeemCard, RedemptionOrder
-from .security import Problem, cents_field, digest, password_field, text_field, throttle, verify_totp
+from .models import RedeemCard, RedemptionOrder
+from .security import Problem, cents_field, password_field, text_field, throttle, verify_totp
 from .views import endpoint, ip, page_json
 
 @require_GET
@@ -180,27 +180,51 @@ def launch(request, data, pk):
     job = service.launch_order(request.user, pk, data)
     return {'launch_id': str(job.pk), 'status': 'pending'}
 
-@endpoint(['POST'], staff=True)
+@endpoint(['POST'], agent=True)
 def agent_register(request, data):
     throttle('agent_register', str(request.user.pk), 10, 600)
-    BrowserAgent.objects.filter(operator=request.user, session_digest=digest(request.session.session_key)).delete()
-    agent = BrowserAgent.objects.create(operator=request.user, session_digest=digest(request.session.session_key))
-    return {'agent_id': str(agent.pk)}
+    request.agent.save(update_fields=['last_seen_at'])
+    return {'agent_id': str(request.agent.pk)}
 
 @sensitive_variables('data')
-@endpoint(['POST'], staff=True)
+@endpoint(['POST'], agent=True)
 def agent_claim(request, data):
     throttle('agent_poll', str(request.user.pk), 300, 600)
-    return {'job': service.claim_launch(request.user, request.session.session_key, data.get('agent_id'))}
+    return {'job': service.claim_launch(request.agent, data.get('agent_id'))}
 
 
-@endpoint(['POST'], staff=True)
+@endpoint(['POST'], agent=True)
 def agent_heartbeat(request, data):
-    agent = service.agent_for_request(request.user, request.session.session_key, data.get('agent_id'))
+    agent = service.agent_for_request(request.agent, data.get('agent_id'))
     agent.save(update_fields=['last_seen_at'])
     return {'ok': True}
 
-@endpoint(['POST'], staff=True)
+@sensitive_variables('data')
+@endpoint(['POST'], agent=True)
 def agent_report(request, data):
-    service.report_launch(request.user, request.session.session_key, data)
+    service.report_launch(request.agent, data)
+    return {'ok': True}
+
+@endpoint(['POST'])
+def pair_start(request, data):
+    # Public: a local assistant announces itself; approval happens in the admin UI only.
+    throttle('pair_start', ip(request), 20, 3600)
+    pairing = service.start_pairing()
+    return {'pair_id': str(pairing.pk), 'code': pairing.code, 'expires_in': 600}
+
+@endpoint(['POST'])
+def pair_wait(request, data):
+    # Public: polls by unguessable pair id; returns the token exactly once.
+    throttle('pair_wait', ip(request), 600, 600)
+    return service.pairing_status(text_field(data, 'pair_id', 20, 64))
+
+@endpoint(['POST'], staff=True)
+def pair_list(request, data):
+    throttle('pair_list', str(request.user.pk), 300, 600)
+    return {'pairings': service.pending_pairings()}
+
+@endpoint(['POST'], staff=True)
+def pair_approve(request, data):
+    throttle('pair_approve', str(request.user.pk), 30, 600)
+    service.approve_pairing(request.user, text_field(data, 'pair_id', 20, 64))
     return {'ok': True}

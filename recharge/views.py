@@ -20,15 +20,15 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET
 
 from . import services
-from .models import AuditEvent, Order, Product, Purchase
+from .models import AuditEvent, BrowserAgent, Order, Product, Purchase
 from .platforms import SUPPORTED_PLATFORMS, normalize_platform
 from .catalog_views import CATALOG_PLATFORMS
-from .security import Problem, cents_field, decrypt, password_field, text_field, throttle, verify_totp
+from .security import Problem, cents_field, decrypt, digest, password_field, text_field, throttle, verify_totp
 
 logger = logging.getLogger(__name__)
 
 
-def endpoint(methods, auth=False, staff=False):
+def endpoint(methods, auth=False, staff=False, agent=False):
     def decorate(function):
         @wraps(function)
         def wrapped(request, *args, **kwargs):
@@ -37,11 +37,19 @@ def endpoint(methods, auth=False, staff=False):
                     response = JsonResponse({'error': '不支持的请求方式。'}, status=405)
                     response['Allow'] = ', '.join(methods)
                     return response
-                if (auth or staff) and not request.user.is_authenticated:
+                if agent:
+                    token = request.headers.get('X-Agent-Token', '')
+                    request.agent = (BrowserAgent.objects.select_related('operator').filter(token_hash=digest(token)).first()
+                                     if token else None)
+                    if request.agent is None:
+                        raise Problem('浏览器助手未配对或配对已失效，请重新配对。', 401)
+                    request.user = request.agent.operator
+                if (auth or staff or agent) and not request.user.is_authenticated:
                     raise Problem('请先登录。', 401)
-                if staff:
-                    if not request.user.is_staff:
+                if staff or agent:
+                    if not request.user.is_staff or not request.user.is_active:
                         raise Problem('没有运营权限。', 403)
+                if staff:
                     if time.time() - request.session.get('operator_mfa_at', 0) > settings.OPERATOR_SESSION_SECONDS:
                         raise Problem('运营验证已过期，请重新登录并输入动态验证码。', 401)
                 data = {}

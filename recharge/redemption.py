@@ -13,7 +13,7 @@ from django.db.models import F
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from .models import BrowserAgent, BrowserLaunch, DailyExposure, RedeemCard, RedemptionOrder
+from .models import BrowserAgent, BrowserLaunch, BrowserPairing, DailyExposure, RedeemCard, RedemptionOrder
 from .security import Problem, cents_field, decrypt, digest, encrypt, text_field
 from .services import audit, request_uuid
 
@@ -286,16 +286,77 @@ def launch_order(actor, pk, data):
     return launch
 
 
-def agent_for_request(user, session_key, agent_id):
-    try:
-        return BrowserAgent.objects.get(pk=uuid.UUID(str(agent_id)), operator=user, session_digest=digest(session_key or ''))
-    except (ValueError, TypeError, BrowserAgent.DoesNotExist):
-        raise Problem('浏览器助手会话无效，请重新连接。', 403)
+PAIRING_TTL = 600
+PAIRING_ALPHABET = '23456789'
+
+
+def start_pairing():
+    code = ''.join(secrets.choice(PAIRING_ALPHABET) for _ in range(6))
+    return BrowserPairing.objects.create(code=code, expires_at=timezone.now() + timedelta(seconds=PAIRING_TTL))
+
+
+def pending_pairings():
+    now = timezone.now()
+    return [{'pair_id': str(pairing.pk), 'code': pairing.code,
+             'expires_in': max(0, int((pairing.expires_at - now).total_seconds()))}
+            for pairing in BrowserPairing.objects.filter(operator__isnull=True, expires_at__gt=now).order_by('created_at')]
+
+
+def approve_pairing(actor, pair_id):
+    with transaction.atomic():
+        try:
+            pairing = BrowserPairing.objects.select_for_update().get(pk=uuid.UUID(str(pair_id)))
+        except (ValueError, TypeError, BrowserPairing.DoesNotExist):
+            raise Problem('配对请求无效。', 404)
+        if pairing.operator_id or pairing.expires_at <= timezone.now():
+            raise Problem('配对请求已失效，请让助手重新发起。', 409)
+        token = secrets.token_urlsafe(32)
+        agent = BrowserAgent.objects.create(operator=actor, token_hash=digest(token))
+        pairing.operator, pairing.token_encrypted = actor, encrypt(token)
+        pairing.approved_at = timezone.now()
+        pairing.save(update_fields=['operator', 'token_encrypted', 'approved_at'])
+    audit(actor, 'browser.paired', pairing, agent=str(agent.pk))
+    return pairing
+
+
+def pairing_status(pair_id):
+    with transaction.atomic():
+        try:
+            pairing = BrowserPairing.objects.select_for_update().get(pk=uuid.UUID(str(pair_id)))
+        except (ValueError, TypeError, BrowserPairing.DoesNotExist):
+            raise Problem('配对请求无效。', 404)
+        if pairing.expires_at <= timezone.now():
+            raise Problem('配对已超时，请重新启动助手。', 410)
+        if not pairing.operator_id:
+            return {'status': 'pending'}
+        if pairing.delivered_at or not pairing.token_encrypted:
+            raise Problem('配对已完成，请重新启动助手。', 410)
+        token = decrypt(pairing.token_encrypted)
+        pairing.delivered_at = timezone.now()
+        pairing.token_encrypted = ''
+        pairing.save(update_fields=['delivered_at', 'token_encrypted'])
+    agent = BrowserAgent.objects.get(token_hash=digest(token))
+    audit(agent.operator, 'browser.pairing_delivered', pairing, agent=str(agent.pk))
+    return {'status': 'approved', 'token': token, 'agent_id': str(agent.pk)}
+
+
+def agent_for_token(token):
+    agent = BrowserAgent.objects.select_related('operator').filter(token_hash=digest(token)).first()
+    if agent is None or not agent.operator.is_active:
+        raise Problem('浏览器助手未配对或配对已失效，请重新配对。', 401)
+    return agent
+
+
+def agent_for_request(agent, agent_id):
+    if not isinstance(agent, BrowserAgent) or (agent_id and str(agent_id) != str(agent.pk)):
+        raise Problem('浏览器助手会话无效，请重新配对。', 403)
+    return agent
 
 
 @transaction.atomic
-def claim_launch(user, session_key, agent_id):
-    agent = agent_for_request(user, session_key, agent_id)
+def claim_launch(agent, agent_id):
+    agent_for_request(agent, agent_id)
+    user = agent.operator
     agent.save(update_fields=['last_seen_at'])
     # Lock the order first, matching operator transitions, then lock the launch job.
     pending = BrowserLaunch.objects.filter(operator=user, status='pending', expires_at__gt=timezone.now()).order_by('created_at').first()
@@ -322,8 +383,9 @@ def claim_launch(user, session_key, agent_id):
 
 
 @transaction.atomic
-def report_launch(user, session_key, data):
-    agent = agent_for_request(user, session_key, data.get('agent_id'))
+def report_launch(agent, data):
+    agent_for_request(agent, data.get('agent_id'))
+    user = agent.operator
     lookup = BrowserLaunch.objects.get(pk=request_uuid(data, 'launch_id'), operator=user, agent=agent)
     order = RedemptionOrder.objects.select_for_update().get(pk=lookup.order_id)
     job = BrowserLaunch.objects.select_for_update().get(pk=lookup.pk)

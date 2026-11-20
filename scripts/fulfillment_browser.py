@@ -9,12 +9,13 @@ It never executes a payment itself.
 import argparse
 import base64
 import fcntl
-import getpass
+import http.client
 import http.cookiejar
 import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import time
 import urllib.error
@@ -311,12 +312,15 @@ class Api:
         self.server = server.rstrip('/')
         self.opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
         self.csrf = ''
+        self.agent_token = ''
 
     def request(self, path, data=None):
         headers = {'Origin': self.server, 'Accept': 'application/json',
                    # Cloudflare 对 Python 默认签名（Python-urllib）返回 1010 封禁；
                    # 助手是一方管理工具，使用专属 UA 标识以通过浏览器签名检查。
                    'User-Agent': 'AgentRecharge-FulfillmentBrowser/1.0'}
+        if self.agent_token:
+            headers['X-Agent-Token'] = self.agent_token
         if data is not None:
             headers.update({'Content-Type': 'application/json', 'X-CSRFToken': self.csrf})
         request = urllib.request.Request(self.server+'/api/'+path,
@@ -811,18 +815,104 @@ def open_order(browser, job, *, session_only=False, diagnose_session=False):
         raise wrapped from None
 
 
+def startup_request(api, stage, path, data=None):
+    try:
+        return api.request(path, data)
+    except ApiError as error:
+        raise ApiError(error.status, f'{stage}失败：{error.message.rstrip("。.")}') from None
+    except (ValueError, AttributeError):
+        raise SystemExit(f'{stage}失败：服务器返回的内容格式不正确。') from None
+    except (OSError, http.client.HTTPException) as error:
+        reason = getattr(error, 'reason', error)
+        if isinstance(reason, TimeoutError):
+            detail = '连接超时'
+        elif isinstance(reason, ssl.SSLCertVerificationError):
+            detail = 'HTTPS 证书校验失败'
+        else:
+            detail = '网络连接中断或服务器未响应'
+        raise SystemExit(f'{stage}失败：{detail}。') from None
+
+
+AGENT_TOKEN_PATH = os.path.join(os.path.expanduser('~'), '.agentrecharge', 'agent-token.json')
+PAIRING_WAIT_SECONDS = 620
+
+
+def load_agent_token(server):
+    try:
+        with open(AGENT_TOKEN_PATH, encoding='utf-8') as handle:
+            entry = json.load(handle).get(server)
+    except (OSError, ValueError, AttributeError):
+        return ''
+    return entry['token'] if isinstance(entry, dict) and isinstance(entry.get('token'), str) and entry['token'] else ''
+
+
+def save_agent_token(server, token):
+    data = {}
+    try:
+        with open(AGENT_TOKEN_PATH, encoding='utf-8') as handle:
+            loaded = json.load(handle)
+        if isinstance(loaded, dict):
+            data = loaded
+    except (OSError, ValueError):
+        pass
+    data[server] = {'token': token}
+    try:
+        os.makedirs(os.path.dirname(AGENT_TOKEN_PATH), mode=0o700, exist_ok=True)
+        descriptor = os.open(AGENT_TOKEN_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, 'w', encoding='utf-8') as handle:
+            json.dump(data, handle)
+    except OSError:
+        print('警告：配对凭据保存失败，下次启动需要重新配对。')
+
+
+def pair_device(api):
+    """首次使用（或凭据失效后）配对：终端不输入任何凭据，由管理员在后台点击确认。"""
+    pairing = startup_request(api, '发起助手配对', 'ops/browser/pair/start', {})
+    code, pair_id = pairing.get('code'), pairing.get('pair_id')
+    if not isinstance(code, str) or not code or not isinstance(pair_id, str) or not pair_id:
+        raise SystemExit('发起助手配对失败：后台未返回配对码。')
+    print(f'配对码 {code}：请登录后台 →「连接助手」，核对配对码一致后点击「确认配对」。本终端不需要输入密码或验证码。')
+    deadline = time.time() + PAIRING_WAIT_SECONDS
+    while time.time() < deadline:
+        time.sleep(2)
+        try:
+            result = api.request('ops/browser/pair/wait', {'pair_id': pair_id})
+        except ApiError as error:
+            if error.status in (404, 410):
+                raise SystemExit('配对请求已失效或已完成，请重新启动助手。') from None
+            continue  # 节流或瞬时错误：继续等待
+        except (OSError, http.client.HTTPException):
+            continue  # 网络抖动：继续等待
+        token, agent = result.get('token'), result.get('agent_id')
+        if result.get('status') == 'approved' and isinstance(token, str) and token and isinstance(agent, str) and agent:
+            api.agent_token = token
+            save_agent_token(api.server, token)
+            print('配对成功。凭据已保存到本机 ~/.agentrecharge/agent-token.json，之后启动无需再次配对。')
+            return agent
+    raise SystemExit('等待配对确认超时，请重新启动助手。')
+
+
+def connect(api):
+    startup_request(api, '连接后台', 'session')
+    token = load_agent_token(api.server)
+    if token:
+        api.agent_token = token
+        try:
+            agent = startup_request(api, '助手配对验证', 'ops/browser/register', {}).get('agent_id')
+            if isinstance(agent, str) and agent:
+                return agent
+        except ApiError:
+            api.agent_token = ''
+            print('已保存的助手配对已失效，需要重新配对。')
+    return pair_device(api)
+
+
 def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only=False, diagnose_session=False):
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
         raise SystemExit('请先安装 requirements-browser.txt（仅管理员电脑需要）。')
-    api.request('session')
-    username = input('管理员账号: ').strip()
-    password = getpass.getpass('管理员密码: ')
-    totp = getpass.getpass('新的动态验证码（已用于网页登录的验证码不可重复）: ')
-    api.request('admin/login', {'username': username, 'password': password, 'totp': totp})
-    del password, totp
-    agent = api.request('ops/browser/register', {})['agent_id']
+    agent = connect(api)
     browser_name = 'Microsoft Edge' if browser_channel == 'msedge' else 'Google Chrome'
     print('助手已连接。现在可在后台订单中点击「创建支付单并打开支付页」。')
     print('助手会核对账户身份、以客户身份调用官方 checkout 接口创建 Stripe 支付单并打开支付页；不自动支付。')

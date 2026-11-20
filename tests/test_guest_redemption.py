@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from recharge import redemption as svc
 from recharge.address_source import API_URL, fetch_ohio_address
-from recharge.models import AuditEvent, BrowserAgent, Product, RedeemCard, RedemptionOrder
+from recharge.models import AuditEvent, BrowserAgent, BrowserPairing, Product, RedeemCard, RedemptionOrder
 from recharge.security import Problem, decrypt, digest, encrypt, totp_code
 from scripts.fulfillment_browser import Api, open_order, verified_identity, verify_access_token
 
@@ -42,8 +42,9 @@ class GuestTests(TestCase):
         cls.regular=get_user_model().objects.create_user('ordinary',password=PASSWORD)
         OperatorSecurity.objects.create(user=cls.operator,totp_encrypted=encrypt(TOTP_SECRET))
 
-    def post(self,path,data=None,client=None):
-        return (client or self.client).post('/api/'+path,json.dumps(data or {}),content_type='application/json')
+    def post(self,path,data=None,client=None,token=None):
+        headers={} if token is None else {'HTTP_X_AGENT_TOKEN':token}
+        return (client or self.client).post('/api/'+path,json.dumps(data or {}),content_type='application/json',**headers)
 
     def ops_client(self,user=None):
         client=Client();client.force_login(user or self.operator)
@@ -65,7 +66,11 @@ class GuestTests(TestCase):
         return RedemptionOrder.objects.get(pk=response.json()['order']['id']),payload
 
     def pair(self,client):
-        return self.post('ops/browser/register',{},client).json()['agent_id']
+        pairing=self.post('ops/browser/pair/start',{},client).json()
+        self.assertEqual(self.post('ops/browser/pair/approve',{'pair_id':pairing['pair_id']},client).status_code,200)
+        delivered=self.post('ops/browser/pair/wait',{'pair_id':pairing['pair_id']},client).json()
+        self.assertEqual(delivered['status'],'approved')
+        return delivered['agent_id'],delivered['token']
 
     def launch_payload(self,order):
         return {'version':order.version,'request_key':str(uuid.uuid4())}
@@ -113,11 +118,13 @@ class GuestTests(TestCase):
         s=c.session;s['operator_mfa_at']=time.time()-86399;s.save()
         self.assertEqual(c.get('/api/ops/dashboard').status_code,200)
         self.assertTrue(c.get('/api/session').json()['operator']['mfa_fresh'])
-        self.assertEqual(self.post('ops/browser/register',{},c).status_code,200)
+        agent,token=self.pair(c)
         s=c.session;s['operator_mfa_at']=time.time()-86401;s.save()
         self.assertEqual(c.get('/api/ops/dashboard').status_code,401)
         self.assertFalse(c.get('/api/session').json()['operator']['mfa_fresh'])
-        self.assertEqual(self.post('ops/browser/register',{},c).status_code,401)
+        # The paired token keeps working after the web session's MFA window expires.
+        self.assertEqual(self.post('ops/browser/register',{},c,token=token).status_code,200)
+        self.assertEqual(self.post('ops/browser/register',{}).status_code,401)
 
     @patch('recharge.guest_views.fetch_ohio_address')
     def test_address_requires_current_admin_and_existing_order(self,fetch_address):
@@ -313,9 +320,9 @@ class GuestTests(TestCase):
         paid, _ = self.create_order()
         queued, _ = self.create_order()
         c = self.ops_client()
-        agent = self.pair(c)
+        agent, token = self.pair(c)
         self.assertEqual(self.post(f'ops/orders/{processing.pk}/launch', self.launch_payload(processing), c).status_code, 200)
-        job = self.post('ops/browser/claim', {'agent_id': agent}, c).json()['job']
+        job = self.post('ops/browser/claim', {'agent_id': agent}, c, token=token).json()['job']
         svc.change_order(self.operator, stale.pk, {'action': 'start', 'version': 0, 'confirmed': True})
         svc.change_order(self.other, assigned.pk, {'action': 'start', 'version': 0, 'confirmed': True})
         svc.change_order(self.operator, paid.pk, {'action': 'start', 'version': 0, 'confirmed': True})
@@ -339,7 +346,7 @@ class GuestTests(TestCase):
         self.assertEqual(queued.card.status, 'redeemed')
         self.assertEqual(self.client.get('/api/redemption/state').json()['order']['status'], 'closed')
         self.assertEqual(self.post('ops/browser/report', {'agent_id': agent, 'launch_id': job['id'],
-                                                          'status': 'opened'}, c).status_code, 409)
+                                                          'status': 'opened'}, c, token=token).status_code, 409)
         listing = c.get('/api/ops/dashboard?status=closed').json()
         self.assertEqual({item['id'] for item in listing['orders']['items']},
                          {str(processing.pk), str(queued.pk)})
@@ -377,28 +384,28 @@ class GuestTests(TestCase):
         order.refresh_from_db();self.assertEqual(order.session_encrypted,'')
 
     def test_access_token_only_order_can_launch_and_claim(self):
-        order,_=self.create_order(False);c=self.ops_client();agent=self.pair(c)
+        order,_=self.create_order(False);c=self.ops_client();agent,token=self.pair(c)
         r=self.post(f'ops/orders/{order.pk}/launch',self.launch_payload(order),c)
         self.assertEqual(r.status_code,200,r.content)
-        job=self.post('ops/browser/claim',{'agent_id':agent},c).json()['job']
+        job=self.post('ops/browser/claim',{'agent_id':agent},c,token=token).json()['job']
         self.assertEqual(job['sessionToken'],'')
         self.assertTrue(job['accessToken'].startswith('example-access-token'))
 
     def test_launch_requires_connected_helper_and_fresh_credentials(self):
         order,_=self.create_order();c=self.ops_client()
         self.assertEqual(self.post(f'ops/orders/{order.pk}/launch',self.launch_payload(order),c).status_code,409)
-        self.pair(c)
+        agent,token=self.pair(c)
         RedemptionOrder.objects.filter(pk=order.pk).update(credential_expires_at=timezone.now()-timedelta(seconds=1))
         self.assertEqual(self.post(f'ops/orders/{order.pk}/launch',self.launch_payload(order),c).status_code,409)
 
     def test_helper_pair_claim_once_report_and_tokens_stay_private(self):
-        order,_=self.create_order();c=self.ops_client();agent=self.pair(c)
+        order,_=self.create_order();c=self.ops_client();agent,token=self.pair(c)
         r=self.post(f'ops/orders/{order.pk}/launch',self.launch_payload(order),c);self.assertEqual(r.status_code,200)
-        job=self.post('ops/browser/claim',{'agent_id':agent},c).json()['job']
+        job=self.post('ops/browser/claim',{'agent_id':agent},c,token=token).json()['job']
         self.assertTrue(job['sessionToken'].startswith('example-session-cookie'))
         self.assertTrue(job['accessToken'].startswith('example-access-token'))
-        self.assertIsNone(self.post('ops/browser/claim',{'agent_id':agent},c).json()['job'])
-        self.assertEqual(self.post('ops/browser/report',{'agent_id':agent,'launch_id':job['id'],'status':'opened'},c).status_code,200)
+        self.assertIsNone(self.post('ops/browser/claim',{'agent_id':agent},c,token=token).json()['job'])
+        self.assertEqual(self.post('ops/browser/report',{'agent_id':agent,'launch_id':job['id'],'status':'opened'},c,token=token).status_code,200)
         order.refresh_from_db();self.assertIsNotNone(order.browser_verified_at)
         self.assertEqual(self.client.get(f'/api/ops/orders/{order.pk}/session').status_code,404)
         public_state=self.client.get('/api/redemption/state').content.decode()
@@ -406,18 +413,54 @@ class GuestTests(TestCase):
         self.assertNotIn('example-session-cookie',public_state)
 
     def test_pairing_cannot_be_used_from_different_session_or_operator(self):
-        c=self.ops_client();agent=self.pair(c)
-        self.assertEqual(self.post('ops/browser/claim',{'agent_id':agent},self.ops_client()).status_code,403)
-        self.assertEqual(self.post('ops/browser/claim',{'agent_id':agent},self.ops_client(self.other)).status_code,403)
+        c=self.ops_client();agent,token=self.pair(c)
+        self.assertEqual(self.post('ops/browser/claim',{'agent_id':agent},c,token='not-the-paired-token').status_code,401)
+        self.assertEqual(self.post('ops/browser/claim',{'agent_id':agent},self.ops_client()).status_code,401)
         self.assertEqual(self.post('ops/browser/claim',{'agent_id':agent}).status_code,401)
+        other_agent,other_token=self.pair(self.ops_client(self.other))
+        self.assertEqual(self.post('ops/browser/claim',{'agent_id':agent},self.ops_client(self.other),token=other_token).status_code,403)
+        self.assertEqual(self.post('ops/browser/claim',{'agent_id':other_agent},c,token=token).status_code,403)
+
+    def test_pairing_flow_delivers_token_once_and_lists_pending_only(self):
+        pairing=self.post('ops/browser/pair/start').json()
+        self.assertRegex(pairing['code'],r'^[23456789]{6}$')
+        self.assertEqual(self.post('ops/browser/pair/wait',{'pair_id':pairing['pair_id']}).json(),{'status':'pending'})
+        self.assertEqual(self.post('ops/browser/pair/approve',{'pair_id':pairing['pair_id']}).status_code,401)
+        c=self.ops_client()
+        listing=self.post('ops/browser/pair/list',{},c).json()['pairings']
+        self.assertEqual([item['code'] for item in listing],[pairing['code']])
+        self.assertEqual(self.post('ops/browser/pair/approve',{'pair_id':pairing['pair_id']},c).status_code,200)
+        delivered=self.post('ops/browser/pair/wait',{'pair_id':pairing['pair_id']}).json()
+        self.assertEqual(delivered['status'],'approved')
+        agent=BrowserAgent.objects.get(pk=delivered['agent_id'])
+        self.assertEqual(agent.operator,self.operator)
+        # The token is delivered exactly once; replaying the wait yields nothing.
+        self.assertEqual(self.post('ops/browser/pair/wait',{'pair_id':pairing['pair_id']}).status_code,410)
+        self.assertEqual(self.post('ops/browser/pair/list',{},c).json()['pairings'],[])
+        self.assertEqual(self.post('ops/browser/register',{},token=delivered['token']).json()['agent_id'],delivered['agent_id'])
+
+    def test_pair_wait_rejects_unknown_and_expired_pairings(self):
+        self.assertEqual(self.post('ops/browser/pair/wait',{'pair_id':str(uuid.uuid4())}).status_code,404)
+        pairing=self.post('ops/browser/pair/start').json()
+        BrowserPairing.objects.filter(pk=pairing['pair_id']).update(expires_at=timezone.now()-timedelta(seconds=1))
+        self.assertEqual(self.post('ops/browser/pair/wait',{'pair_id':pairing['pair_id']}).status_code,410)
+
+    def test_agent_endpoints_reject_missing_or_invalid_token(self):
+        self.assertEqual(self.post('ops/browser/register',{}).status_code,401)
+        self.assertEqual(self.post('ops/browser/register',{},token='not-a-token').status_code,401)
+        pairing=self.post('ops/browser/pair/start').json()
+        self.post('ops/browser/pair/approve',{'pair_id':pairing['pair_id']},self.ops_client())
+        delivered=self.post('ops/browser/pair/wait',{'pair_id':pairing['pair_id']}).json()
+        self.assertEqual(self.post('ops/browser/claim',{'agent_id':delivered['agent_id']},token=delivered['token']+'x').status_code,401)
+        self.assertEqual(self.post('ops/browser/claim',{'agent_id':str(uuid.uuid4())},token=delivered['token']).status_code,403)
 
     def test_launch_does_not_duplicate_and_cannot_claim_after_refund(self):
-        order,_=self.create_order();c=self.ops_client();agent=self.pair(c)
+        order,_=self.create_order();c=self.ops_client();agent,token=self.pair(c)
         self.post(f'ops/orders/{order.pk}/launch',self.launch_payload(order),c)
         order.refresh_from_db()
         self.assertEqual(self.post(f'ops/orders/{order.pk}/launch',self.launch_payload(order),c).status_code,409)
         svc.change_order(self.operator,order.pk,{'action':'refund','version':order.version,'confirmed':True,'note':'测试停止，尚未支付'})
-        self.assertIsNone(self.post('ops/browser/claim',{'agent_id':agent},c).json()['job'])
+        self.assertIsNone(self.post('ops/browser/claim',{'agent_id':agent},c,token=token).json()['job'])
 
     def test_database_rejects_paid_order_without_receipt(self):
         order,_=self.create_order()
