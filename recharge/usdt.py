@@ -164,7 +164,11 @@ def send_due_mail(now):
                 'text': (f'订单 / Order: {order.pk}\n卡密 / Code: {decrypt(order.code_encrypted)}\n'
                          + ('仅供测试 / Test only.\n' if order.card_id is None else
                             f'兑换 / Redeem: {settings.APP_ORIGIN}/redeem\n')),
-            }, {'Authorization': 'Bearer ' + settings.RESEND_API_KEY, 'Idempotency-Key': f'usdt-order/{order.pk}'})
+            }, {
+                'Authorization': 'Bearer ' + settings.RESEND_API_KEY,
+                'Idempotency-Key': f'usdt-order/{order.pk}',
+                'User-Agent': 'AgentRecharge/1.0',
+            })
             mail_id = result.get('id') if isinstance(result, dict) else None
             if not isinstance(mail_id, str) or not 1 <= len(mail_id) <= 64:
                 raise ChainUnavailable

@@ -112,6 +112,7 @@ class CheckoutTests(TestCase):
             self.assertEqual(send.call_count, 2)
             self.assertEqual(send.call_args_list[0], send.call_args_list[1])
             self.assertIn('TEST-', send.call_args.args[1]['text'])
+            self.assertEqual(send.call_args.args[2]['User-Agent'], 'AgentRecharge/1.0')
         order.refresh_from_db()
         self.assertEqual(order.mail_id, 'resend-test')
         self.assertEqual(order.code_encrypted, '')
