@@ -187,6 +187,7 @@ class PaymentContext:
         self.recorder = None
         self.guard = NavigationGuard(context)
         self.payment_confirmed = False
+        self.account_id = ''
         self.origins = set(ORDER_ORIGINS)
         context.on('close', self._on_close)
         context.on('request', self._record_origin)
@@ -819,6 +820,9 @@ def open_order(browser, job, *, session_only=False, diagnose_session=False):
             verify_chatgpt_session(page, job)
         else:
             verify_access_token(page, job)
+        if isinstance(context, PaymentContext):
+            # 取消续费接口要求与登录会话一致的 account_id；订单身份已核对。
+            context.account_id = str(job.get('account_id') or '')
         if diagnose_session:
             print('会话诊断 · 订单账户身份核对通过。')
         if session_only:
@@ -1049,7 +1053,8 @@ def maybe_cancel_renewal(payment, order_id, state, directory=None):
         return None
     state['renewal'] = 'started'
     try:
-        result = cancel_after_payment(payment, order_id, directory or NETWORK_LOG_DIR)
+        result = cancel_after_payment(payment, order_id, directory or NETWORK_LOG_DIR,
+                                      account_id=getattr(payment, 'account_id', ''))
     except Exception as error:
         result = {'status': 'manual',
                   'detail': f'自动取消续费失败：{browser_error_detail(error)}', 'url': ''}
@@ -1057,7 +1062,7 @@ def maybe_cancel_renewal(payment, order_id, state, directory=None):
     prefix = f'订单 {str(order_id)[:8]}'
     status = result.get('status')
     if status == 'cancelled':
-        print(f'{prefix}：已关闭自动续费（当月权益保留到到期日）。')
+        print(f'{prefix}：{result.get("detail") or "已关闭自动续费"}。')
     elif status == 'already':
         print(f'{prefix}：订阅已处于不续费状态。')
     elif status == 'not_needed':

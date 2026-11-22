@@ -15,6 +15,33 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 BILLING_URL = 'https://chatgpt.com/settings/billing'
+CANCEL_ENDPOINT = '/backend-api/subscriptions/cancel'
+SUBSCRIPTION_ENDPOINT = '/backend-api/subscriptions'
+
+# 官方 Web 客户端取消订阅的调用（已由真实 HAR 确认）：Cookie 认证 +
+# chatgpt-account-id 头 + {"account_id": ...} 请求体；取消后到期不续费。
+_CANCEL_JS = """async (accountId) => {
+  const r = await fetch('/backend-api/subscriptions/cancel', {
+    method: 'POST', credentials: 'include', cache: 'no-store',
+    headers: {'Content-Type': 'application/json', 'chatgpt-account-id': accountId},
+    body: JSON.stringify({account_id: accountId}),
+    signal: AbortSignal.timeout(20000),
+  });
+  let text = '';
+  try { text = await r.text(); } catch (e) {}
+  return {http_status: r.status, text: text.slice(0, 500)};
+}"""
+
+_SUBSCRIPTION_JS = """async (accountId) => {
+  const url = '/backend-api/subscriptions?account_id=' + encodeURIComponent(accountId);
+  const r = await fetch(url, {
+    credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(10000),
+  });
+  if (!r.ok) return {http_status: r.status};
+  let data = null;
+  try { data = await r.json(); } catch (e) {}
+  return {http_status: r.status, data: data};
+}"""
 
 # 文本分类：判断进入页面时的订阅状态。
 NOT_NEEDED = re.compile(
@@ -116,8 +143,63 @@ def _first_click(page, sources, near=None):
     return None
 
 
-def cancel_renewal(page, *, wait_ms=3000):
-    """尝试在 Billing 页面关闭自动续费，返回结构化结果。
+def _subscription_state(page, account_id):
+    try:
+        response = page.evaluate(_SUBSCRIPTION_JS, account_id)
+    except Exception:
+        return None
+    data = response.get('data') if isinstance(response, dict) else None
+    return data if isinstance(data, dict) else None
+
+
+def _renewal_is_off(state):
+    """HAR 实测：取消后 will_renew=false、cancellation_outcome=deactivate。"""
+    if not isinstance(state, dict):
+        return False
+    will_renew = state.get('will_renew')
+    if isinstance(will_renew, bool):
+        return not will_renew
+    outcome = state.get('cancellation_outcome')
+    return str(outcome or '').lower() in ('deactivate', 'cancel', 'canceled', 'cancelled')
+
+
+def _active_until(state):
+    if not isinstance(state, dict):
+        return ''
+    entitlement = state.get('entitlement')
+    values = (state.get('active_until'),
+              entitlement.get('expires_at') if isinstance(entitlement, dict) else None)
+    for value in values:
+        if isinstance(value, str) and value:
+            return value[:10]
+    return ''
+
+
+def cancel_via_api(page, account_id):
+    """调用官方取消接口并复核订阅状态；接口不可用时返回 None 走页面兜底。"""
+    if not account_id:
+        return None
+    try:
+        response = page.evaluate(_CANCEL_JS, account_id)
+    except Exception:
+        return None
+    status = response.get('http_status') if isinstance(response, dict) else None
+    if not isinstance(status, int) or not 200 <= status < 300:
+        return None  # 未登录、接口变更或临时错误：交给页面按钮流程。
+    state = _subscription_state(page, account_id)
+    if state is None:
+        return {'status': 'cancelled',
+                'detail': f'官方取消接口 HTTP {status}（未能复核订阅状态）', 'url': page.url}
+    if _renewal_is_off(state):
+        until = _active_until(state)
+        detail = '官方接口确认到期不续费' + (f'（权益保留到 {until}）' if until else '')
+        return {'status': 'cancelled', 'detail': detail, 'url': page.url}
+    return {'status': 'manual',
+            'detail': '取消接口返回成功，但订阅仍显示自动续费，请人工核对', 'url': page.url}
+
+
+def cancel_renewal(page, *, account_id='', wait_ms=3000):
+    """关闭自动续费：优先官方接口，失败时才回退到页面按钮。
 
     status: cancelled / already / not_needed / manual（需人工处理）
     """
@@ -127,6 +209,9 @@ def cancel_renewal(page, *, wait_ms=3000):
     except Exception as error:
         result['detail'] = f'打开 Billing 页面失败：{_short(error)}'
         return result
+    api_result = cancel_via_api(page, account_id)
+    if api_result is not None:
+        return api_result
     page.wait_for_timeout(wait_ms)
     result['url'] = page.url
     text = _visible_text(page)
@@ -178,15 +263,17 @@ def cancel_renewal(page, *, wait_ms=3000):
             'url': target.url}
 
 
-def cancel_after_payment(payment, order_id='', directory=None):
+def cancel_after_payment(payment, order_id='', directory=None, *, account_id=''):
     """在本单账户上下文里打开独立标签页取消续费，返回结果并写本地日志。
 
-    独立标签页不会打断付款成功页；仅当需要人工确认时才保留该标签页。
+    优先调用官方取消接口（account_id 来自已核对的订单身份），接口不可用或
+    未提供 account_id 时才回退到页面按钮。独立标签页不会打断付款成功页；
+    仅当需要人工确认时才保留该标签页。
     """
     page = None
     try:
         page = payment.new_page()
-        result = cancel_renewal(page)
+        result = cancel_renewal(page, account_id=account_id)
     except Exception as error:
         result = {'status': 'manual', 'detail': f'自动取消续费失败：{_short(error)}', 'url': ''}
     if page is not None:

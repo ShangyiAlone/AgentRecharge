@@ -8,7 +8,8 @@ from django.test import SimpleTestCase
 
 from scripts.fulfillment_browser import PaymentContext, maybe_cancel_renewal
 from scripts.subscription_manager import (
-    BILLING_URL, cancel_after_payment, cancel_renewal, classify_billing_text, log_renewal,
+    BILLING_URL, cancel_after_payment, cancel_renewal, cancel_via_api,
+    classify_billing_text, log_renewal,
 )
 
 ACTIVE_BILLING = (
@@ -17,14 +18,22 @@ ACTIVE_BILLING = (
 )
 CANCELED_BILLING = 'Your subscription cancels on Dec 23, 2026. Access until then.'
 NO_SUBSCRIPTION = 'You do not have an active subscription.'
+CANCEL_STEPS = [
+    {'source': r'^cancel\s+(?:plan|subscription|renewal)$', 'label': 'Cancel plan',
+     'text': 'Cancel plan?\nYour plan stays active until Dec 23, 2026.'},
+    {'source': r'^cancel\s+(?:plan|subscription)$', 'label': 'Cancel plan',
+     'text': CANCELED_BILLING},
+]
 
 
 class FakePage:
     """按「找到控件 → 点击 → 页面文案变化」的顺序模拟 Billing 页面。"""
 
-    def __init__(self, text, steps=()):
+    def __init__(self, text, steps=(), api=None):
         self.text = text
         self.steps = [dict(step, used=False) for step in steps]
+        self.api = api or {}
+        self.api_calls = []
         self.url = 'about:blank'
         self.pending = None
         self.clicks = []
@@ -41,6 +50,12 @@ class FakePage:
         return self.text
 
     def evaluate(self, script, args):
+        if '/subscriptions/cancel' in script:
+            self.api_calls.append('cancel')
+            return self.api.get('cancel')
+        if '/subscriptions?' in script:
+            self.api_calls.append('state')
+            return self.api.get('state')
         source = args[0]
         for step in self.steps:
             if step['source'] == source and not step['used']:
@@ -110,6 +125,59 @@ class CancelRenewalTests(SimpleTestCase):
         self.assertEqual(result['status'], 'manual')
         self.assertIn('ERR_TIMED_OUT', result['detail'])
 
+    def test_official_cancel_api_is_preferred(self):
+        page = FakePage(ACTIVE_BILLING, api={
+            'cancel': {'http_status': 200, 'text': '{"returned_amount":null}'},
+            'state': {'http_status': 200, 'data': {
+                'id': 'sub-1', 'is_active': True, 'will_renew': False,
+                'cancellation_outcome': 'deactivate',
+                'active_until': '2026-12-22T20:47:18Z',
+                'entitlement': {'has_active_subscription': True}}},
+        })
+        result = cancel_renewal(page, account_id='acct-1')
+        self.assertEqual(result['status'], 'cancelled')
+        self.assertIn('2026-12-22', result['detail'])
+        self.assertEqual(page.api_calls, ['cancel', 'state'])
+        self.assertEqual(page.clicks, [])
+
+    def test_cancellation_outcome_deactivate_is_enough(self):
+        page = FakePage(ACTIVE_BILLING, api={
+            'cancel': {'http_status': 200, 'text': '{}'},
+            'state': {'http_status': 200, 'data': {
+                'id': 'sub-1', 'cancellation_outcome': 'deactivate'}},
+        })
+        result = cancel_renewal(page, account_id='acct-1')
+        self.assertEqual(result['status'], 'cancelled')
+        self.assertNotIn('2026', result['detail'])
+
+    def test_api_endpoint_change_falls_back_to_billing_buttons(self):
+        page = FakePage(ACTIVE_BILLING, steps=CANCEL_STEPS,
+                        api={'cancel': {'http_status': 404}})
+        result = cancel_renewal(page, account_id='acct-1')
+        self.assertEqual(result['status'], 'cancelled')
+        self.assertEqual(page.api_calls, ['cancel'])
+        self.assertEqual(page.clicks, ['Cancel plan', 'Cancel plan'])
+
+    def test_api_success_but_renewal_still_on_needs_manual(self):
+        page = FakePage(ACTIVE_BILLING, api={
+            'cancel': {'http_status': 200, 'text': '{}'},
+            'state': {'http_status': 200, 'data': {'id': 'sub-1', 'will_renew': True}},
+        })
+        result = cancel_renewal(page, account_id='acct-1')
+        self.assertEqual(result['status'], 'manual')
+        self.assertIn('仍显示自动续费', result['detail'])
+
+    def test_api_skipped_without_account_id(self):
+        page = FakePage(ACTIVE_BILLING, steps=CANCEL_STEPS)
+        result = cancel_renewal(page)
+        self.assertEqual(result['status'], 'cancelled')
+        self.assertEqual(page.api_calls, [])
+
+    def test_api_evaluation_error_falls_back(self):
+        page = MagicMock()
+        page.evaluate.side_effect = RuntimeError('page crashed')
+        self.assertIsNone(cancel_via_api(page, 'acct-1'))
+
 
 class CancelAfterPaymentTests(SimpleTestCase):
     def test_success_closes_temporary_tab_and_logs(self):
@@ -155,6 +223,15 @@ class CancelAfterPaymentTests(SimpleTestCase):
         self.assertFalse(log_renewal('/proc/definitely-missing', 'order-x',
                                      {'status': 'cancelled', 'detail': '', 'url': ''}))
 
+    @patch('scripts.subscription_manager.cancel_renewal',
+           return_value={'status': 'cancelled', 'detail': '', 'url': BILLING_URL})
+    def test_account_id_is_forwarded_to_api_cancel(self, cancel):
+        page = FakePage(ACTIVE_BILLING)
+        payment = MagicMock()
+        payment.new_page.return_value = page
+        cancel_after_payment(payment, 'order-api', None, account_id='acct-7')
+        self.assertEqual(cancel.call_args.kwargs.get('account_id'), 'acct-7')
+
 
 class RenewalGateTests(SimpleTestCase):
     def setUp(self):
@@ -179,12 +256,14 @@ class RenewalGateTests(SimpleTestCase):
            return_value={'status': 'cancelled', 'detail': '', 'url': ''})
     def test_signal_cancels_only_once_per_order(self, cancel):
         self.payment.payment_paid_signal = 'checkout-confirm'
+        self.payment.account_id = 'acct-9'
         state = {}
         with tempfile.TemporaryDirectory() as directory:
             result = maybe_cancel_renewal(self.payment, 'order-3', state, directory)
             self.assertEqual(result['status'], 'cancelled')
             self.assertIsNone(maybe_cancel_renewal(self.payment, 'order-3', state, directory))
         self.assertEqual(cancel.call_count, 1)
+        self.assertEqual(cancel.call_args.kwargs.get('account_id'), 'acct-9')
 
     @patch('scripts.fulfillment_browser.cancel_after_payment', side_effect=RuntimeError('boom'))
     def test_cancel_error_does_not_break_the_order(self, cancel):
