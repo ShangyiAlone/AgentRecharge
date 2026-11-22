@@ -28,12 +28,19 @@ from urllib.parse import urlsplit
 
 try:  # 兼容 `python scripts/fulfillment_browser.py` 与 `python -m scripts.fulfillment_browser`
     from network_recorder import NavigationGuard, NetworkRecorder, export_har
+    from subscription_manager import cancel_after_payment
 except ImportError:  # pragma: no cover - 以包方式导入时走这里
     from scripts.network_recorder import NavigationGuard, NetworkRecorder, export_har
+    from scripts.subscription_manager import cancel_after_payment
 
 
 PAYMENT_PROFILE = Path(__file__).resolve().parents[1] / '.payment-browser'
 NETWORK_LOG_DIR = PAYMENT_PROFILE / 'logs'
+PAYMENT_CONFIRM_PATH = '/backend-api/payments/checkout/confirm'
+PAYMENT_REFRESH_MARKER = 'refresh_account=true'
+PAYMENT_PENDING_MARKERS = ('next_action', 'requires_action', 'requires_confirmation',
+                           'requires_payment_method')
+PAYMENT_DONE_STATES = {'succeeded', 'paid', 'complete', 'completed', 'success'}
 GOOGLE_DOMAINS = ('google.com', 'google.com.hk', 'google.cn')
 CHATGPT_SESSION_COOKIE = '__Secure-next-auth.session-token'
 # NextAuth.js v4 reserves 163 bytes for the cookie name and attributes.
@@ -179,9 +186,49 @@ class PaymentContext:
         self.closed = False
         self.recorder = None
         self.guard = NavigationGuard(context)
+        self.payment_confirmed = False
         self.origins = set(ORDER_ORIGINS)
         context.on('close', self._on_close)
         context.on('request', self._record_origin)
+        context.on('response', self._watch_payment)
+
+    def _watch_payment(self, response):
+        """只认本单 confirm 已完成的响应；需要二次验证时等 refresh 跳转再确认。"""
+        try:
+            request = response.request
+            if request.method != 'POST' or PAYMENT_CONFIRM_PATH not in request.url:
+                return
+            if not 200 <= int(response.status) < 300:
+                return
+            try:
+                data = response.json()
+            except Exception:
+                return  # 无响应体或不是 JSON：不据此判定付款完成。
+            if not isinstance(data, dict):
+                return
+            if any(data.get(key) for key in PAYMENT_PENDING_MARKERS):
+                return
+            for key in ('status', 'payment_status', 'payment_intent_status'):
+                if str(data.get(key) or '').lower() in PAYMENT_DONE_STATES:
+                    self.payment_confirmed = True
+                    return
+        except Exception:
+            pass
+
+    @property
+    def payment_paid_signal(self):
+        """返回付款完成信号来源；没有信号时返回 None。"""
+        if self.payment_confirmed:
+            return 'checkout-confirm'
+        if self.guard is not None and any(PAYMENT_REFRESH_MARKER in url for url in self.guard.blocked):
+            return 'refresh-account'
+        for page in self.pages:
+            try:
+                if PAYMENT_REFRESH_MARKER in page.url:
+                    return 'refresh-account'
+            except Exception:
+                pass
+        return None
 
     def start_recording(self, order_id=''):
         """按订单实时记录请求/响应；任何记录故障都不影响订单。"""
@@ -984,6 +1031,47 @@ def connect(api):
     return pair_device(api)
 
 
+def maybe_cancel_renewal(payment, order_id, state, directory=None):
+    """付款成功后关闭本单账户的自动续费；每单只尝试一次。
+
+    没有可靠的付款成功信号时不动作，避免取消与本单无关的订阅；本函数不抛出
+    异常，取消失败只影响续费处理，不会关闭或释放订单窗口。
+    """
+    if state.get('renewal'):
+        return None
+    if os.environ.get('ASSISTANT_AUTO_CANCEL_RENEWAL', '1') == '0':
+        return None
+    try:
+        signal = getattr(payment, 'payment_paid_signal', None)
+    except Exception:
+        return None
+    if not signal:
+        return None
+    state['renewal'] = 'started'
+    try:
+        result = cancel_after_payment(payment, order_id, directory or NETWORK_LOG_DIR)
+    except Exception as error:
+        result = {'status': 'manual',
+                  'detail': f'自动取消续费失败：{browser_error_detail(error)}', 'url': ''}
+    state['renewal'] = result.get('status') or 'manual'
+    prefix = f'订单 {str(order_id)[:8]}'
+    status = result.get('status')
+    if status == 'cancelled':
+        print(f'{prefix}：已关闭自动续费（当月权益保留到到期日）。')
+    elif status == 'already':
+        print(f'{prefix}：订阅已处于不续费状态。')
+    elif status == 'not_needed':
+        print(f'{prefix}：账户当前没有有效订阅，无需取消续费。')
+    else:
+        if result.get('url'):
+            print(f'{prefix}：自动关闭续费未完成（{result.get("detail")}）。'
+                  'Billing 页面已保留，请在窗口里手动取消。')
+        else:
+            print(f'{prefix}：自动关闭续费未完成（{result.get("detail")}）。'
+                  '请手动打开 chatgpt.com/settings/billing 取消续费。')
+    return result
+
+
 def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only=False, diagnose_session=False):
     try:
         from playwright.sync_api import sync_playwright
@@ -1002,6 +1090,8 @@ def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only
         print('订单结束时清理本单网站会话，付款窗口保持打开，下一单直接复用该窗口；浏览器资料保存在本机 .payment-browser/，不执行付款。')
         print(f'网络记录：每单请求/响应实时写入 {NETWORK_LOG_DIR}（本地 0600，卡号/CVC/凭据字段落盘前打码）；'
               '付款成功后的整页刷新会被拦下以保留页面。')
+        print('自动续费：检测到本单付款成功后，助手会在独立标签页取消该账户的自动续费（当月权益保留到到期日）；'
+              '失败时保留 Billing 页面请手动处理，可用 ASSISTANT_AUTO_CANCEL_RENEWAL=0 关闭。')
         print('付款提醒：账单地址国家必须与浏览器出口国一致；用 Google Pay 时，钱包里这张卡的账单地址也要改成同一国。')
     else:
         print(f'临时模式（{browser_name}）：每单使用独立会话，订单结束后清理。Ctrl+C 结束并关闭全部临时窗口。')
@@ -1011,6 +1101,7 @@ def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only
         browser = PaymentBrowser(p.chromium, profile) if browser_mode == 'payment' else None
         capacity = 1 if browser_mode == 'payment' else 3
         contexts = []
+        renewals = {}
         try:
             while True:
                 if browser_mode == 'temporary' and browser is not None and not browser.is_connected():
@@ -1019,6 +1110,9 @@ def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only
                 kept = []
                 for order_id, context, expires in contexts:
                     try:
+                        if browser_mode == 'payment':
+                            state = renewals.setdefault(order_id, {})
+                            maybe_cancel_renewal(context, order_id, state)
                         try:
                             current = api.request('ops/orders/'+order_id)['order']
                             status, credential = current['status'], current['credential_available']
@@ -1035,18 +1129,21 @@ def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only
                                 or not credential or status != 'processing')
                         if done and browser_mode == 'payment':
                             browser.release(context)  # 清理本单会话，付款窗口保持打开。
+                            renewals.pop(order_id, None)
                         elif done:
                             context.close()
                         else:
                             kept.append((order_id, context, expires))
                     except ApiError:
                         context.close()
+                        renewals.pop(order_id, None)
                         raise
                     except Exception:
                         if browser_mode == 'payment':
                             browser.release(context)
                         else:
                             context.close()
+                        renewals.pop(order_id, None)
                 contexts = kept
                 if len(contexts) < capacity:
                     job = api.request('ops/browser/claim', {'agent_id': agent})['job']

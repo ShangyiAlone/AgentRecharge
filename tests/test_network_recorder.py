@@ -133,9 +133,10 @@ class NavigationGuardTests(SimpleTestCase):
 
 
 class PaymentContextRecordingTests(SimpleTestCase):
-    def record_handler(self, context):
+    def record_handler(self, context, recorder):
         for call in context.on.call_args_list:
-            if call.args and call.args[0] == 'response':
+            if (call.args and call.args[0] == 'response'
+                    and getattr(call.args[1], '__self__', None) is recorder):
                 return call.args[1]
         return None
 
@@ -145,7 +146,7 @@ class PaymentContextRecordingTests(SimpleTestCase):
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(os.environ, {'ASSISTANT_NETWORK_LOG_DIR': directory}):
                 recorder = payment.start_recording('order-abc')
-                handler = self.record_handler(context)
+                handler = self.record_handler(context, recorder)
                 self.assertIsNotNone(handler)
                 handler(fake_response())
                 self.assertTrue(recorder.path.is_file())
@@ -158,4 +159,8 @@ class PaymentContextRecordingTests(SimpleTestCase):
         payment = PaymentContext(context)
         with patch.dict(os.environ, {'ASSISTANT_NETWORK_LOG': '0'}):
             self.assertIsNone(payment.start_recording('order-def'))
-        self.assertIsNone(self.record_handler(context))
+        self.assertIsNone(payment.recorder)
+        self.assertFalse(any(
+            isinstance(getattr(call.args[1], '__self__', None), NetworkRecorder)
+            for call in context.on.call_args_list
+            if call.args and call.args[0] == 'response'))
