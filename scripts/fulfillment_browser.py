@@ -26,8 +26,14 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
+try:  # 兼容 `python scripts/fulfillment_browser.py` 与 `python -m scripts.fulfillment_browser`
+    from network_recorder import NavigationGuard, NetworkRecorder, export_har
+except ImportError:  # pragma: no cover - 以包方式导入时走这里
+    from scripts.network_recorder import NavigationGuard, NetworkRecorder, export_har
+
 
 PAYMENT_PROFILE = Path(__file__).resolve().parents[1] / '.payment-browser'
+NETWORK_LOG_DIR = PAYMENT_PROFILE / 'logs'
 GOOGLE_DOMAINS = ('google.com', 'google.com.hk', 'google.cn')
 CHATGPT_SESSION_COOKIE = '__Secure-next-auth.session-token'
 # NextAuth.js v4 reserves 163 bytes for the cookie name and attributes.
@@ -171,9 +177,35 @@ class PaymentContext:
         self.context = context
         self.shutdown = shutdown
         self.closed = False
+        self.recorder = None
+        self.guard = NavigationGuard(context)
         self.origins = set(ORDER_ORIGINS)
         context.on('close', self._on_close)
         context.on('request', self._record_origin)
+
+    def start_recording(self, order_id=''):
+        """按订单实时记录请求/响应；任何记录故障都不影响订单。"""
+        self.stop_recording()
+        if os.environ.get('ASSISTANT_NETWORK_LOG', '1') == '0':
+            return None
+        directory = os.environ.get('ASSISTANT_NETWORK_LOG_DIR') or NETWORK_LOG_DIR
+        try:
+            self.recorder = NetworkRecorder(directory, order_id).start(self.context)
+        except Exception:
+            self.recorder = None
+        return self.recorder
+
+    def stop_recording(self):
+        recorder, self.recorder = self.recorder, None
+        if recorder is not None:
+            try:
+                recorder.stop()
+            except Exception:
+                pass
+
+    @property
+    def network_log(self):
+        return self.recorder.path if self.recorder else None
 
     def _on_close(self, *_):
         self.closed = True
@@ -194,6 +226,7 @@ class PaymentContext:
         return self.context.new_page()
 
     def clear_order_data(self):
+        self.stop_recording()
         # Keep a blank page alive while closing all old order/payment tabs.
         blank = self.context.new_page()
         for page in self.context.pages:
@@ -221,6 +254,13 @@ class PaymentContext:
     def close(self):
         if self.closed:
             return  # The next launch cleans again if the user closed Chrome first.
+        self.stop_recording()
+        if self.guard is not None:
+            try:
+                self.guard.close()
+            except Exception:
+                pass
+            self.guard = None
         try:
             self.clear_order_data()
         finally:
@@ -294,6 +334,9 @@ class PaymentBrowser:
         if self.active is not context:
             return
         self.active = None
+        stop = getattr(context, 'stop_recording', None)
+        if callable(stop):
+            stop()
         try:
             context.clear_order_data()
         except Exception:
@@ -708,6 +751,9 @@ def open_order(browser, job, *, session_only=False, diagnose_session=False):
     stage = '启动或清理专用浏览器'
     try:
         context = browser.new_context(accept_downloads=False)
+        start_recording = getattr(context, 'start_recording', None)
+        if callable(start_recording):
+            start_recording(str(job.get('order_id') or ''))
         stage = '写入 ChatGPT 登录 Cookie'
         if cookie_mode:
             cookies = chatgpt_session_cookies(job['sessionToken'], expires)
@@ -954,6 +1000,9 @@ def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only
     if browser_mode == 'payment':
         print('付款模式：复用本机 Google/付款设置，一次仅处理一单。')
         print('订单结束时清理本单网站会话，付款窗口保持打开，下一单直接复用该窗口；浏览器资料保存在本机 .payment-browser/，不执行付款。')
+        print(f'网络记录：每单请求/响应实时写入 {NETWORK_LOG_DIR}（本地 0600，卡号/CVC/凭据字段落盘前打码）；'
+              '付款成功后的整页刷新会被拦下以保留页面。')
+        print('付款提醒：账单地址国家必须与浏览器出口国一致；用 Google Pay 时，钱包里这张卡的账单地址也要改成同一国。')
     else:
         print(f'临时模式（{browser_name}）：每单使用独立会话，订单结束后清理。Ctrl+C 结束并关闭全部临时窗口。')
         print('临时模式不保留 Google 登录或付款资料；如需常驻 Google 账号与自动填卡，先运行 --setup-payment-browser 配置一次，再用 --browser-mode payment 接单。')
@@ -1069,7 +1118,15 @@ def main():
     parser.add_argument('--session-only', action='store_true', help='核对订单账户后打开 ChatGPT 首页')
     parser.add_argument('--diagnose-session', action='store_true', help='在本地终端显示建单、支付链接与支付页加载的诊断信息')
     parser.add_argument('--setup-payment-browser', action='store_true', help='首次手动配置付款浏览器，无需管理员登录')
+    parser.add_argument('--export-har', nargs='+', metavar='JSONL', help='把本地网络记录导出为标准 HAR 文件（可一次多个）')
+    parser.add_argument('-o', '--output', help='--export-har 的 HAR 保存路径')
     args = parser.parse_args()
+    if args.export_har:
+        if not args.output:
+            parser.error('--export-har 需要配合 -o/--output 指定 HAR 保存路径。')
+        count = export_har(args.export_har, args.output)
+        print(f'已导出 {count} 条请求/响应到 {args.output}。')
+        return
     if not args.setup_payment_browser and not args.server:
         parser.error('运行助手需要 --server；首次配置可单独使用 --setup-payment-browser。')
     if args.browser_channel == 'msedge' and (args.browser_mode == 'payment' or args.setup_payment_browser):

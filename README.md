@@ -79,7 +79,7 @@ uv pip install --python .venv/bin/python --require-hashes -r requirements-browse
 
 在新开的 Chrome 中，点击右上角头像手动登录自己的 Google 账号，在「设置 → 自动填充和密码 → 付款方式」配置付款资料，完成后关闭整个窗口。如选择同步，仅启用需要的付款资料，不同步客户订单的历史记录和标签页。Google 可能要求额外验证；本工具不代填 Google 密码或绕过验证，登录和自动填卡是否可用需在本机确认。
 
-日常接单时，助手启动同一资料目录的 Chrome，通过仅监听本机的随机调试端口连接，核对账户后优先在官方定价弹窗点击升级，由官方前端自行创建内嵌支付单并打开支付页（官方请求带 sentinel 反爬令牌，手工接口无法伪造）；官方按钮不可用时回退为以 Cookie 认证、逐字段对齐官方请求的接口建单，并打开账号内支付页；仅 accessToken 的订单直接用 Bearer 建单取 hosted 支付链接；接口建单失败时窗口停在官方升级入口，由管理员手动点击升级。任何打开失败都不会关闭网页窗口：管理员可在保留的窗口中手动接手，在后台登记本单结果或退出助手后窗口自动关闭。账单国/币种默认按出口 IP 所在国推导（可用 `CHATGPT_BILLING_COUNTRY`、`CHATGPT_BILLING_CURRENCY`、`CHATGPT_CHECKOUT_PLAN` 覆盖），避免与代理出口脱节触发风控。这个阶段仍有程序控制，不能保证 Google 或支付平台不触发额外验证。
+日常接单时，助手启动同一资料目录的 Chrome，通过仅监听本机的随机调试端口连接，核对账户后优先在官方定价弹窗点击升级，由官方前端自行创建内嵌支付单并打开支付页（官方请求带 sentinel 反爬令牌，手工接口无法伪造）；官方按钮不可用时回退为以 Cookie 认证、逐字段对齐官方请求的接口建单，并打开账号内支付页；仅 accessToken 的订单直接用 Bearer 建单取 hosted 支付链接；接口建单失败时窗口停在官方升级入口，由管理员手动点击升级。任何打开失败都不会关闭网页窗口：管理员可在保留的窗口中手动接手，在后台登记本单结果或退出助手后窗口自动关闭。账单国/币种默认按出口 IP 所在国推导（可用 `CHATGPT_BILLING_COUNTRY`、`CHATGPT_BILLING_CURRENCY`、`CHATGPT_CHECKOUT_PLAN` 覆盖），避免与代理出口脱节触发风控。**实测 confirm 会校验「账单地址国 = 会话国」**：付款表单里的账单地址，以及使用 Google Pay 时 Google 钱包里这张卡登记的账单地址，都必须与出口国一致，否则会返回 `Checkout is not available in your region`（卡 BIN 发行国不参与该判定）。这个阶段仍有程序控制，不能保证 Google 或支付平台不触发额外验证。
 
 之后每天启动：
 
@@ -91,6 +91,7 @@ uv pip install --python .venv/bin/python --require-hashes -r requirements-browse
 
 - 同一份付款资料目录一次只允许一个配置窗口或助手进程使用。付款模式一次只领取一个订单；请先在后台登记本单结果、等待窗口关闭，再打开下一单。
 - Google 登录、Chrome 付款设置保存在本机 `.payment-browser/`，目录权限为 `700`，不复用日常 Chrome profile，不上传这些资料到服务器。该目录被 Git 和 Docker 构建排除。
+- 网络记录：付款模式下每单的请求/响应实时写入 `.payment-browser/logs/net-*.jsonl`（本地、权限 `600`，卡号/CVC、token 字段与 Cookie/Authorization 头在落盘前打码）；页面跳转、会话过期或 DevTools 关闭都不影响记录，付款成功后官网的 `?refresh_account=true` 整页刷新会被拦下以保留原页面。需要分析时导出标准 HAR：`.venv/bin/python scripts/fulfillment_browser.py --export-har .payment-browser/logs/net-xxx.jsonl -o order.har`。可用 `ASSISTANT_NETWORK_LOG=0` 关闭记录、`ASSISTANT_BLOCK_NAVIGATION=0` 关闭导航拦截，`ASSISTANT_NETWORK_LOG_DIR` 指定日志目录。
 - 启动、订单结束/停止、助手退出时关闭订单标签页，清理非 Google 网站的 Cookie、已访问来源的本地存储及缓存，保留 Google 登录和 Chrome 付款资料；打开失败时窗口保留供手动接手，在后台登记本单结果后自动关闭（手动关闭标签页同样生效），关闭时执行同样的清理。每次仍需核对订单邮箱和账户 ID，建单后才打开支付页。
 - 付款模式的浏览器数据会落盘。若强制终止或手动关闭整个 Chrome，清理可能无法完成，下次启动会再次清理已知订单站点及非 Google Cookie；这不保证磁盘上的历史记录或崩溃残留被彻底擦除。使用完可改回默认临时模式；如需移除付款资料，先关闭助手和 Chrome，再在本机删除 `.payment-browser/`。
 - 只运行本机助手即可使用此模式，不依赖新的服务端接口。后台帮助提示随下次服务器部署更新。
