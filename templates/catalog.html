@@ -28,6 +28,7 @@
           <p class="product-description">{{ product.description }}</p>
           <div class="product-card-bottom"><div>{% if not product.is_physical %}<div class="product-price"><span>¥</span>{{ product.price_text }}</div>{% endif %}{% if product.usdt_price_text %}<div class="{% if product.is_physical %}product-price{% else %}card-usdt-price{% endif %}">{{ product.usdt_price_text }} USDT</div>{% endif %}</div><a class="button secondary" href="{{ product.detail_url }}" data-i18n="查看详情 →">查看详情 →</a></div>
           {% if product.is_physical %}<p class="stock-caption">{% if product.stock %}库存 {{ product.stock }} 件{% else %}暂时缺货{% endif %} · 包邮 · 48 小时内发货</p>{% endif %}
+          {% if product.usdt_network_labels %}<a class="button catalog-usdt-action" href="{% url 'usdt-checkout' product.pk %}"><span data-i18n="使用 USDT 付款">使用 USDT 付款</span>{% for label in product.usdt_network_labels %}<small dir="ltr">{{ label }}</small>{% endfor %}</a>{% endif %}
           <button class="text-button" type="button" data-contact-open data-i18n="联系客服">联系客服</button>
         </div>
       </article>

@@ -1,13 +1,50 @@
 import time
+from io import StringIO
 
 from django.contrib.auth import get_user_model
-from django.test import Client, TestCase
+from django.core.management import call_command
+from django.test import Client, SimpleTestCase, TestCase
 from django.urls import reverse
 
 from recharge.models import BlogPost
+from recharge.templatetags.blog_markdown import blog_markdown
+
+
+class BlogMarkdownTests(SimpleTestCase):
+    def test_markdown_renders_tutorial_images_headings_and_links(self):
+        result = blog_markdown('## 安装步骤\n\n1. 下载应用\n2. 扫描订单二维码\n\n'
+                               '![步骤图](/static/blog/dito-esim/install.png)\n\n'
+                               '[官方说明](https://dito.ph/esim)')
+        self.assertIn('<h2>安装步骤</h2>', result)
+        self.assertIn('<ol>', result)
+        self.assertIn('src="/static/blog/dito-esim/install.png"', result)
+        self.assertIn('href="https://dito.ph/esim"', result)
+
+    def test_raw_html_and_dangerous_link_schemes_cannot_execute(self):
+        result = blog_markdown('<script>alert(1)</script>\n<img src=x onerror=alert(1)>\n\n'
+                               '[click](javascript:alert(1))\n\n![image](data:image/svg+xml,evil)')
+        self.assertNotIn('<script>', result)
+        self.assertNotIn('<img src=x', result)
+        self.assertNotIn('href="javascript:', result)
+        self.assertNotIn('src="data:image/svg+xml', result)
+        self.assertIn('&lt;script&gt;', result)
 
 
 class BlogTests(TestCase):
+    def test_import_is_idempotent_and_does_not_overwrite_authored_changes(self):
+        call_command('publish_dito_article', stdout=StringIO())
+        post = BlogPost.objects.get()
+        self.assertIsNone(post.published_at)
+        self.assertIn('https://x.com/xiao_yi__/status/2124939725500985509', post.body)
+        post.body = '作者后续修改'
+        post.save()
+        call_command('publish_dito_article', publish=True, stdout=StringIO())
+        call_command('publish_dito_article', publish=True, stdout=StringIO())
+        self.assertEqual(BlogPost.objects.count(), 1)
+        post.refresh_from_db()
+        self.assertIsNotNone(post.published_at)
+        self.assertEqual(post.body, '作者后续修改')
+
     def test_only_operator_with_fresh_mfa_can_create_posts(self):
         url = reverse('blog-create')
         data = {'title': '私人草稿', 'action': 'save'}

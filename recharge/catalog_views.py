@@ -37,9 +37,19 @@ def display_price(product):
     return product
 
 
+def payment_network_labels(product):
+    if not product.usdt_cents or product.is_physical and not product.stock:
+        return []
+    if not product.is_physical and (product.platform != 'GPT' or product.sale_cents > settings.MAX_ORDER_CENTS):
+        return []
+    return [USDT_NETWORK_LABELS[network] for network in networks()]
+
+
 @require_GET
 def catalog(request):
     products = [display_price(product) for product in available_products()]
+    for product in products:
+        product.usdt_network_labels = payment_network_labels(product)
     selected = request.GET.get('type', 'all')
     if selected not in ('all', *CATALOG_PLATFORMS):
         raise Http404('商品类型不存在。')
@@ -55,17 +65,14 @@ def catalog(request):
 @require_GET
 def detail(request, pk):
     product = display_price(get_object_or_404(available_products(), pk=pk))
-    usdt_network_labels = []
+    usdt_network_labels = payment_network_labels(product)
     usdt_price_text = None
     if (product.is_physical or product.platform == 'GPT' and product.sale_cents <= settings.MAX_ORDER_CENTS) and product.usdt_cents:
-        usdt_network_labels = [USDT_NETWORK_LABELS[network] for network in networks()]
         if usdt_network_labels:
             units, cents = divmod(product.usdt_cents, 100)
             usdt_price_text = f'{units}.{cents:02d}' if cents else str(units)
     if product.is_physical:
         usdt_price_text = product.usdt_price_text
-        if not product.stock:
-            usdt_network_labels = []
     return render(request, 'product_detail.html', {
         'product': product,
         'usdt_network_labels': usdt_network_labels,

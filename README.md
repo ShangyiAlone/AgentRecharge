@@ -18,7 +18,9 @@ bash scripts/dev.sh
 
 商品首页为 `http://localhost:8000/`，卡密兑换位于 `/redeem`；管理员打开 `http://localhost:8000/admin`。
 
-公开博客位于 `/blog/`。管理员登录后，在「博客管理 → 写文章」填写标题、摘要和正文，可保存草稿或发布。发布后的文章可继续编辑或撤回为草稿。
+公开博客位于 `/blog/`。管理员登录后，在「博客管理 → 写文章」填写标题、摘要和正文，可保存草稿或发布。正文支持 Markdown 标题、列表、链接和图片，原始 HTML 不执行。发布后的文章可继续编辑或撤回为草稿。
+
+首篇 DITO 教程正文在 `content/blog/dito-esim.md`，配图位于 `static/blog/dito-esim/`。执行 `python manage.py publish_dito_article --publish` 可发布；重复执行不会新增重复文章，也不会覆盖后台编辑过的正文。
 
 没有管理员时，在私密终端创建（没有默认密码）：
 

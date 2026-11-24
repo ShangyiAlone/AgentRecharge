@@ -7,6 +7,7 @@
 </div>
 <form method="post" class="blog-editor panel">
   {% csrf_token %}
+  <p class="muted">正文支持 Markdown 标题、列表、链接和图片；直接填写文字也可以。</p>
   {{ form.non_field_errors }}
   {% for field in form %}
     <div class="field">

@@ -67,6 +67,18 @@ class PhysicalProductsTests(TestCase):
         self.card.refresh_from_db()
         self.assertEqual((self.card.stock, self.card.usdt_cents, self.card.active), (7, 1200, False))
 
+    def test_catalog_has_direct_usdt_checkout_links_only_when_available(self):
+        for product in (self.card, self.reader):
+            url = '/products'
+            query = {'type': product.platform}
+            listing = self.client.get(url, query)
+            self.assertContains(listing, f'href="/products/{product.pk}/usdt"')
+            self.assertContains(listing, 'TRON (TRC-20)')
+            with override_settings(USDT_MODE=''):
+                self.assertNotContains(self.client.get(url, query), f'href="/products/{product.pk}/usdt"')
+            Product.objects.filter(pk=product.pk).update(stock=0)
+            self.assertNotContains(self.client.get(url, query), f'href="/products/{product.pk}/usdt"')
+
     def test_quote_requires_shipping_and_reserves_one_unit_without_overselling(self):
         self.assertEqual(self.quote(shipping_address='').status_code, 400)
         self.card.refresh_from_db()

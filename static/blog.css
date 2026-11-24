@@ -6,7 +6,18 @@
 .blog-entry a:hover { text-decoration: underline; }
 .blog-entry p, .blog-summary { color: var(--muted); margin: 10px 0 0; line-height: 1.75; }
 .blog-article .blog-title { margin-top: 24px; margin-bottom: 12px; }
-.blog-body { white-space: pre-wrap; font-size: 16px; line-height: 1.85; margin-top: 28px; }
+.blog-body { font-size: 16px; line-height: 1.85; margin-top: 28px; }
+.blog-body p { margin: 0 0 1.2em; }
+.blog-body h2 { margin: 2em 0 .7em; font-size: clamp(23px, 4vw, 30px); line-height: 1.45; }
+.blog-body h3 { margin: 1.6em 0 .6em; font-size: 20px; }
+.blog-body ul,.blog-body ol { padding-inline-start: 1.5em; margin: 0 0 1.4em; }
+.blog-body li { margin: .5em 0; }
+.blog-body img { display: block; max-width: 100%; height: auto; border-radius: 14px; margin: 24px auto; }
+.blog-body blockquote { margin: 24px 0; padding: 16px 20px; border-inline-start: 3px solid var(--green); background: #eeebe3; border-radius: 0 10px 10px 0; }
+.blog-body blockquote p:last-child { margin-bottom: 0; }
+.blog-body pre { overflow: auto; padding: 16px; border-radius: 8px; background: #eeebe3; }
+.blog-body code { font-size: .9em; }
+.blog-body a { text-decoration: underline; text-underline-offset: 3px; }
 .blog-pagination, .blog-editor-actions { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
 .blog-pagination { margin-top: 24px; }
 .blog-editor { max-width: 850px; padding: clamp(16px, 4vw, 28px); }
