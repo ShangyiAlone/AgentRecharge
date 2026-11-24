@@ -1,31 +1,33 @@
 {% extends 'store_base.html' %}
 {% load static %}
-{% block title %}AI 商品 · AgentRecharge{% endblock %}
+{% block title %}商品商城 · AgentRecharge{% endblock %}
+{% block title_attributes %}{% endblock %}
 {% block content %}
 <section class="store-intro">
-  <p class="store-kicker">AgentRecharge / AI</p>
-  <h1 data-i18n="为你的 AI，找到合适的方案。">为你的 AI，找到合适的方案。</h1>
-  <p data-i18n="选择商品，了解服务，再开始充值。">选择商品，了解服务，再开始充值。</p>
+  <p class="store-kicker">AgentRecharge / STORE</p>
+  <h1>AI 服务与 eSIM 数码配件</h1>
+  <p>选择商品，了解服务与配件。线上支付使用 USDT。</p>
 </section>
 <div class="store-layout">
-  <aside class="store-categories" aria-label="AI">
-    <p class="section-label" data-i18n="AI 类型">AI 类型</p>
+  <aside class="store-categories" aria-label="商品分类">
+    <p class="section-label">商品分类</p>
     <a class="{% if selected == 'all' %}category-current{% else %}category-link{% endif %}" href="/products" {% if selected == 'all' %}aria-current="page"{% endif %} data-i18n="全部商品">全部商品</a>
     {% for platform in platforms %}<a class="{% if selected == platform %}category-current{% else %}category-link{% endif %}" href="/products?type={{ platform|urlencode }}" {% if selected == platform %}aria-current="page"{% endif %}>{{ platform }}</a>{% endfor %}
     <a class="store-redeem-link" href="{% url 'redeem' %}" data-i18n="已有卡密，前往兑换 →">已有卡密，前往兑换 →</a>
   </aside>
   <div class="store-results">
     {% for group in groups %}
-    <section class="store-group" aria-labelledby="category-{{ group.platform|slugify }}">
-    <div class="store-section-heading"><h2 id="category-{{ group.platform|slugify }}">{{ group.platform }}</h2>{% if group.products %}<span data-i18n="联系商家确认方案">联系商家确认方案</span>{% endif %}</div>
+    <section class="store-group" aria-labelledby="category-{{ forloop.counter }}">
+    <div class="store-section-heading"><h2 id="category-{{ forloop.counter }}">{{ group.platform }}</h2>{% if group.products %}<span data-i18n="联系客服">联系客服</span>{% endif %}</div>
     <div class="product-grid">
       {% for product in group.products %}
       <article class="product-card">
-        <div class="product-art"><img src="{% static product.cover %}" alt="" loading="lazy"></div>
+        <div class="product-art {% if product.is_physical %}product-art-hardware{% endif %}"><img src="{% static product.cover %}" alt="{{ product.name }}" loading="lazy"></div>
         <div class="product-card-body">
           <h3><a href="{{ product.detail_url }}">{{ product.name }}</a></h3>
           <p class="product-description">{{ product.description }}</p>
-          <div class="product-card-bottom"><div class="product-price"><span>¥</span>{{ product.price_text }}</div><a class="button secondary" href="{{ product.detail_url }}" data-i18n="查看详情 →">查看详情 →</a></div>
+          <div class="product-card-bottom"><div>{% if not product.is_physical %}<div class="product-price"><span>¥</span>{{ product.price_text }}</div>{% endif %}{% if product.usdt_price_text %}<div class="{% if product.is_physical %}product-price{% else %}card-usdt-price{% endif %}">{{ product.usdt_price_text }} USDT</div>{% endif %}</div><a class="button secondary" href="{{ product.detail_url }}" data-i18n="查看详情 →">查看详情 →</a></div>
+          {% if product.is_physical %}<p class="stock-caption">{% if product.stock %}库存 {{ product.stock }} 件{% else %}暂时缺货{% endif %} · 包邮 · 48 小时内发货</p>{% endif %}
           <button class="text-button" type="button" data-contact-open data-i18n="联系客服">联系客服</button>
         </div>
       </article>

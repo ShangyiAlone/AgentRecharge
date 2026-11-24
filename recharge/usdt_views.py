@@ -17,7 +17,8 @@ from django.views.decorators.debug import sensitive_variables
 from django.views.decorators.http import require_GET
 
 from .catalog_views import available_products
-from .models import USDTCheckout
+from .models import Product, USDTCheckout
+from django.db.models import Q
 from .security import Problem, decrypt, text_field, throttle
 from .usdt import CHECK_PERIOD, create_quote, networks
 from .views import endpoint, ip
@@ -29,7 +30,8 @@ NETWORK_LABELS = {
 
 
 def eligible_products():
-    return available_products().filter(platform='GPT', usdt_cents__gt=0, sale_cents__lte=settings.MAX_ORDER_CENTS)
+    return available_products().filter(Q(platform='GPT', sale_cents__lte=settings.MAX_ORDER_CENTS)
+                                      | Q(platform__in=Product.PHYSICAL_PLATFORMS), usdt_cents__gt=0)
 
 
 @require_GET
@@ -45,7 +47,7 @@ def checkout(request, pk):
     })
 
 
-@sensitive_variables('data', 'email')
+@sensitive_variables('data', 'email', 'shipping')
 @endpoint(['POST'])
 def create(request, data, pk):
     if not networks():
@@ -60,7 +62,18 @@ def create(request, data, pk):
     network = data.get('network')
     if not isinstance(network, str):
         raise Problem('请选择付款网络。')
-    order = create_quote(eligible_products().get(pk=pk), network, email)
+    product = eligible_products().get(pk=pk)
+    shipping = None
+    if product.is_physical:
+        shipping = {}
+        for key, label, minimum, maximum in (
+            ('recipient_name', '收件人', 1, 80), ('recipient_phone', '联系电话', 6, 40),
+            ('shipping_address', '完整收货地址', 8, 500)):
+            try:
+                shipping[key] = text_field(data, key, minimum=minimum, maximum=maximum)
+            except Problem:
+                raise Problem(f'请正确填写{label}。') from None
+    order = create_quote(product, network, email, shipping=shipping)
     order_id = str(order.pk)
     recent = request.session.get('usdt_orders', [])[:19]
     saved = request.session.get('usdt_order_recipients', {})
@@ -84,7 +97,9 @@ def address_qr(address):
 @sensitive_variables('recipient')
 def state_json(order, session):
     before_deadline = order.expires_at > timezone.now()
-    if order.mail_id:
+    if order.fulfillment == 'physical' and order.txid:
+        status = 'test_paid' if order.network in ('tron-shasta', 'bsc-testnet') else ('shipped' if order.shipped_at else 'paid')
+    elif order.mail_id:
         status = 'sent'
     elif order.txid:
         status = 'mail_pending' if order.mail_retry_at else 'mail_review'
@@ -103,6 +118,7 @@ def state_json(order, session):
         'network': NETWORK_LABELS[order.network], 'address': order.address,
         'contract': order.contract, 'amount': f'{units}.{fraction:06d}',
         'email': decrypt(recipient) if recipient else None,
+        'fulfillment': order.fulfillment, 'carrier': order.carrier, 'tracking_number': order.tracking_number,
         'address_qr': address_qr(order.address) if (
             before_deadline and status in ('awaiting', 'mismatch') and order.network in networks()
         ) else None,

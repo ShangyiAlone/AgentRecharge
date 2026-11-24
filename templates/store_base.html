@@ -22,8 +22,9 @@
     <a href="{% url 'home' %}" class="brand"><span class="brand-mark">↗</span>AgentRecharge</a>
     <div class="header-tools">
       {% block navigation %}
-      <a href="{% url 'home' %}" aria-current="true" data-i18n="浏览商品">浏览商品</a>
+      <a href="{% url 'home' %}" {% if request.resolver_match.url_name != 'blog' and request.resolver_match.url_name != 'blog-detail' %}aria-current="true"{% endif %} data-i18n="浏览商品">浏览商品</a>
       <a href="{% url 'redeem' %}" data-i18n="兑换卡密">兑换卡密</a>
+      <a href="{% url 'blog' %}" {% if request.resolver_match.url_name == 'blog' or request.resolver_match.url_name == 'blog-detail' %}aria-current="true"{% endif %} data-i18n="博客">博客</a>
       <button class="text-button" type="button" data-contact-open data-i18n="联系客服">联系客服</button>
       {% endblock %}
       <label class="language-picker">

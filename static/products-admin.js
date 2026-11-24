@@ -16,6 +16,13 @@
     {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[character]
   ));
   const money = cents => new Intl.NumberFormat(I18N.locale, {style: 'currency', currency: 'CNY'}).format(cents / 100);
+  const physical = () => ['eSIM 空白卡', 'eSIM 读卡器'].includes(editor.elements.platform.value);
+  function syncType() {
+    document.getElementById('cny-price-field').hidden = physical();
+    document.getElementById('stock-field').hidden = !physical();
+    editor.elements.stock.required = physical();
+  }
+  editor.elements.platform.addEventListener('change', syncType);
 
   function requireLogin() {
     document.getElementById('catalog-login').hidden = false;
@@ -44,7 +51,7 @@
     rows.innerHTML = products.map(product => html`
       <tr>
         <td><strong>${escape(product.name)}</strong><small>${escape(product.platform)}</small><small>${escape(product.description)}</small></td>
-        <td>${product.sale_cents === null ? t('待设置') : money(product.sale_cents)}</td>
+        <td>${product.is_physical ? (product.usdt_cents == null ? t('待设置') : (product.usdt_cents / 100).toFixed(2) + ' USDT') : (product.sale_cents === null ? t('待设置') : money(product.sale_cents))}${product.is_physical ? '<small>库存 ' + product.stock + ' 件</small>' : ''}</td>
         <td><span class="product-status ${product.active ? 'active' : ''}">${product.active ? t('已上架') : t('未上架')}</span></td>
         <td><button class="button small secondary" type="button" data-edit-product="${product.id}">编辑商品</button></td>
       </tr>`).join('');
@@ -60,6 +67,8 @@
     editor.elements.details.value = product?.details || '';
     editor.elements.price.value = product?.sale_cents == null ? '' : (product.sale_cents / 100).toFixed(2);
     editor.elements.usdt_price.value = product?.usdt_cents == null ? '' : (product.usdt_cents / 100).toFixed(2);
+    editor.elements.stock.value = product?.stock ?? '';
+    syncType();
     editor.elements.active.value = String(product?.active || false);
     const title = document.getElementById('product-editor-title');
     title.dataset.i18n = product ? '编辑商品' : '新增商品';
@@ -85,9 +94,9 @@
     event.preventDefault();
     if (saving) return;
     editorError.textContent = '';
-    const price = I18N.digits(editor.elements.price.value);
+    const price = physical() ? '' : I18N.digits(editor.elements.price.value);
     const active = editor.elements.active.value === 'true';
-    if ((!price && active) || (price && !/^(0|[1-9]\d{0,6})(\.\d{1,2})?$/.test(price))) {
+    if ((!price && active && !physical()) || (price && !/^(0|[1-9]\d{0,6})(\.\d{1,2})?$/.test(price))) {
       editorError.textContent = t('请填写大于零、最多两位小数的售价。');
       return;
     }
@@ -104,6 +113,11 @@
     }
     const [usdtWhole, usdtFraction = ''] = usdtPrice.split('.');
     const usdtCents = usdtPrice ? Number(usdtWhole) * 100 + Number(usdtFraction.padEnd(2, '0')) : null;
+    const stock = I18N.digits(editor.elements.stock.value);
+    if (physical() && (!/^\d{1,7}$/.test(stock) || Number(stock) > 1000000 || active && !usdtCents)) {
+      editorError.textContent = '请设置有效库存；上架前需设置 USDT 售价。';
+      return;
+    }
     saving = true;
     I18N.lock(true);
     document.getElementById('save-product').disabled = true;
@@ -116,6 +130,7 @@
         details: editor.elements.details.value,
         sale_cents: saleCents,
         usdt_cents: usdtCents,
+        stock: physical() ? Number(stock) : null,
         active,
         target_label: editing?.target_label || '充值账户 ID / 邮箱',
         target_help: editing?.target_help || '仅用于核对账户。请勿填写密码、Cookie 或 Token。',

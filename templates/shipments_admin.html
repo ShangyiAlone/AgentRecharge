@@ -1,0 +1,28 @@
+{% extends 'store_base.html' %}
+{% load static %}
+{% block title %}实物发货 · AgentRecharge{% endblock %}
+{% block title_attributes %}{% endblock %}
+{% block metadata %}<meta name="robots" content="noindex,nofollow,noarchive">{% endblock %}
+{% block body_attributes %}class="store-page store-admin"{% endblock %}
+{% block navigation %}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'admin.css' %}">{% endblock %}
+{% block scripts %}<script src="{% static 'shipments-admin.js' %}" defer></script>{% endblock %}
+{% block content %}
+<div class="admin-shell has-sidebar">
+{% include 'admin_nav.html' with admin_section='shipments' %}
+<div class="admin-content">
+  <div class="store-admin-heading"><div><h1>实物发货</h1><p>查看已付款订单，按收货信息发货并登记物流单号。每单 1 件。</p></div><button class="button secondary" id="refresh-shipments" type="button">刷新</button></div>
+  <p id="shipment-message" role="status"></p>
+  <div id="shipment-login" hidden><p>请先在运营后台登录。</p><a class="button" href="/admin">管理员登录</a></div>
+  <div id="shipment-orders"></div>
+</div>
+</div>
+<dialog id="shipment-dialog"><form id="shipment-form" class="modal-body">
+  <h2>登记发货</h2><p id="shipment-product"></p>
+  <label class="field"><span>物流公司</span><input name="carrier" maxlength="60" required autocomplete="off"></label>
+  <label class="field"><span>物流单号</span><input name="tracking_number" maxlength="100" required autocomplete="off"></label>
+  <p id="shipment-error" role="alert"></p>
+  <button class="button" id="shipment-save" type="submit">确认已发货</button>
+  <button class="button secondary" id="shipment-cancel" type="button">取消</button>
+</form></dialog>
+{% endblock %}

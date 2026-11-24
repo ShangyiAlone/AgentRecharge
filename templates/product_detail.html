@@ -5,17 +5,18 @@
 {% block content %}
 <a class="store-back" href="{% url 'home' %}" data-i18n="← 返回商品列表">← 返回商品列表</a>
 <div class="product-detail">
-  <div class="product-art product-art-large"><img src="{% static product.cover %}" alt=""></div>
+  <div class="product-art product-art-large {% if product.is_physical %}product-art-hardware{% endif %}"><img src="{% static product.cover %}" alt="{{ product.name }}"></div>
   <section class="product-summary">
     <p class="section-label">{{ product.platform }}</p>
     <h1>{{ product.name }}</h1>
     <p class="product-detail-description">{{ product.description }}</p>
     <div class="detail-prices">
-      <div class="product-price detail-price"><span>¥</span>{{ product.price_text }}<small>CNY</small></div>
+      {% if not product.is_physical %}<div class="product-price detail-price"><span>¥</span>{{ product.price_text }}<small>CNY</small></div>{% endif %}
       {% if usdt_price_text %}
       <div class="product-price detail-price detail-price-usdt">{{ usdt_price_text }} <small>USDT</small></div>
       {% endif %}
     </div>
+    {% if product.is_physical %}<p class="quote-label">仅支持 USDT 支付。{% if not product.stock %} 暂时缺货。{% elif not usdt_network_labels %} USDT 支付暂不可用，请稍后再试。{% endif %}</p>{% endif %}
     <div class="product-actions">
       {% if usdt_network_labels %}
       <a class="button product-action product-action-primary" href="{% url 'usdt-checkout' product.pk %}">
@@ -29,12 +30,14 @@
       {% endif %}
       <button class="button product-action {% if usdt_network_labels %}secondary{% else %}product-action-primary{% endif %}" type="button" data-contact-open>
         <span class="product-action-icon" aria-hidden="true"><span class="product-action-chat"></span></span>
-        <span data-i18n="联系商家办理">联系商家办理</span>
+        {% if product.is_physical %}<span>咨询商品</span>{% else %}<span data-i18n="联系商家办理">联系商家办理</span>{% endif %}
         <span class="product-action-arrow" aria-hidden="true">→</span>
       </button>
-      <a class="store-redeem-link" href="{% url 'redeem' %}" data-i18n="已有卡密，前往兑换 →">已有卡密，前往兑换 →</a>
+      {% if not product.is_physical %}<a class="store-redeem-link" href="{% url 'redeem' %}" data-i18n="已有卡密，前往兑换 →">已有卡密，前往兑换 →</a>{% endif %}
     </div>
-    <dl class="product-facts"><div><dt data-i18n="服务方式">服务方式</dt><dd data-i18n="联系商家，人工办理">联系商家，人工办理</dd></div><div><dt data-i18n="办理前确认">办理前确认</dt><dd data-i18n="会员方案、账号地区与价格">会员方案、账号地区与价格</dd></div></dl>
+    {% if product.is_physical %}
+    <dl class="product-facts"><div><dt>配送方式</dt><dd>包邮 · 48 小时内发货</dd></div><div><dt>可售库存</dt><dd>{{ product.stock|default_if_none:0 }} 件</dd></div><div><dt>购买前确认</dt><dd>设备、系统及写卡软件兼容性</dd></div></dl>
+    {% else %}<dl class="product-facts"><div><dt data-i18n="服务方式">服务方式</dt><dd data-i18n="联系商家，人工办理">联系商家，人工办理</dd></div><div><dt data-i18n="办理前确认">办理前确认</dt><dd data-i18n="会员方案、账号地区与价格">会员方案、账号地区与价格</dd></div></dl>{% endif %}
   </section>
 </div>
 {% if product.details %}
@@ -43,6 +46,7 @@
   <div class="product-custom-details">{{ product.details|linebreaksbr }}</div>
 </section>
 {% endif %}
+{% if product.gallery %}<section class="product-gallery" aria-label="商品图片">{% for picture in product.gallery %}<img src="{% static picture %}" alt="{{ product.name }} 详情图 {{ forloop.counter }}" loading="lazy">{% endfor %}</section>{% endif %}
 <section class="product-instructions">
   <h2 data-i18n="联系方式">联系方式</h2>
   <div class="contact-list" id="product-contacts"></div>
@@ -50,6 +54,6 @@
 </section>
 <section class="product-instructions">
   <h2 data-i18n="购买与使用">购买与使用</h2>
-  <ol><li><h3 data-i18n="联系客服">联系客服</h3><p data-i18n="选择 QQ、Telegram 或 WhatsApp 联系商家。">选择 QQ、Telegram 或 WhatsApp 联系商家。</p></li><li><h3 data-i18n="确认服务内容">确认服务内容</h3><p data-i18n="与商家确认会员方案、账号地区、价格和办理时间。">与商家确认会员方案、账号地区、价格和办理时间。</p></li><li><h3 data-i18n="人工办理">人工办理</h3><p data-i18n="按双方确认的方式办理，处理结果由商家告知。">按双方确认的方式办理，处理结果由商家告知。</p></li></ol>
+  {% if product.is_physical %}<ol><li><h3>确认商品</h3><p>核对型号、包装内容及设备兼容性。</p></li><li><h3>填写收货信息并支付</h3><p>填写联系邮箱、收件人、电话和地址，按订单指定网络及精确金额支付 USDT。</p></li><li><h3>等待发货</h3><p>确认到账后 48 小时内发货，可在订单页面查看物流单号。</p></li></ol>{% else %}<ol><li><h3 data-i18n="联系客服">联系客服</h3><p data-i18n="选择 QQ、Telegram 或 WhatsApp 联系商家。">选择 QQ、Telegram 或 WhatsApp 联系商家。</p></li><li><h3 data-i18n="确认服务内容">确认服务内容</h3><p data-i18n="与商家确认会员方案、账号地区、价格和办理时间。">与商家确认会员方案、账号地区、价格和办理时间。</p></li><li><h3 data-i18n="人工办理">人工办理</h3><p data-i18n="按双方确认的方式办理，处理结果由商家告知。">按双方确认的方式办理，处理结果由商家告知。</p></li></ol>{% endif %}
 </section>
 {% endblock %}

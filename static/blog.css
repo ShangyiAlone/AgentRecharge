@@ -1,0 +1,14 @@
+.blog-column { max-width: 740px; margin: 12px auto 48px; overflow-wrap: anywhere; }
+.blog-title { margin: 0 0 24px; font-size: clamp(30px, 5vw, 46px); line-height: 1.2; }
+.blog-entry { border-top: 1px solid var(--border); padding: 24px 0; }
+.blog-entry h2 { margin: 8px 0; font-size: clamp(20px, 3.5vw, 28px); }
+.blog-entry a { color: var(--ink); }
+.blog-entry a:hover { text-decoration: underline; }
+.blog-entry p, .blog-summary { color: var(--muted); margin: 10px 0 0; line-height: 1.75; }
+.blog-article .blog-title { margin-top: 24px; margin-bottom: 12px; }
+.blog-body { white-space: pre-wrap; font-size: 16px; line-height: 1.85; margin-top: 28px; }
+.blog-pagination, .blog-editor-actions { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.blog-pagination { margin-top: 24px; }
+.blog-editor { max-width: 850px; padding: clamp(16px, 4vw, 28px); }
+.blog-editor textarea { resize: vertical; font: inherit; line-height: 1.6; }
+.blog-editor .errorlist { color: #9c2727; padding-inline-start: 22px; }

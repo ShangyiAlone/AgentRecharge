@@ -1,0 +1,17 @@
+{% extends 'blog/base.html' %}
+{% block title %}博客 · AgentRecharge{% endblock %}
+{% block content %}
+<section class="blog-column">
+  <h1 class="blog-title" data-i18n="博客">博客</h1>
+  {% for post in page %}
+    <article class="blog-entry">
+      <time class="muted" datetime="{{ post.published_at|date:'c' }}">{{ post.published_at|date:'Y-m-d' }}</time>
+      <h2><a href="{% url 'blog-detail' post.pk %}">{{ post.title }}</a></h2>
+      {% if post.summary %}<p>{{ post.summary }}</p>{% endif %}
+    </article>
+  {% empty %}
+    <p class="store-empty" data-i18n="暂无已发布文章。">暂无已发布文章。</p>
+  {% endfor %}
+  {% include 'blog/pagination.html' %}
+</section>
+{% endblock %}

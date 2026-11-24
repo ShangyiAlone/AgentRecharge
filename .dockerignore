@@ -18,3 +18,7 @@ session-*.json
 ._*
 
 .alipay-sandbox.json
+.codex-attachments
+outputs
+work
+agentchat

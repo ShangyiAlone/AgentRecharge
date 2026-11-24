@@ -4,7 +4,20 @@ from django.db import models
 from django.db.models import Q
 
 
+class BlogPost(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    title = models.CharField(max_length=160)
+    summary = models.CharField(max_length=300, blank=True)
+    body = models.TextField(max_length=30000, blank=True)
+    published_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['-published_at', '-id'], name='blog_publication_idx')]
+
+
 class Product(models.Model):
+    PHYSICAL_PLATFORMS = ('eSIM 空白卡', 'eSIM 读卡器')
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=80)
     platform = models.CharField(max_length=40)
@@ -14,12 +27,18 @@ class Product(models.Model):
     target_help = models.CharField(max_length=200, default='仅填写可用于官方赠送或代充的公开账号标识。不要填写密码、Cookie 或 Token。')
     sale_cents = models.PositiveIntegerField(null=True, blank=True)
     usdt_cents = models.PositiveIntegerField(null=True, blank=True)
+    stock = models.PositiveIntegerField(null=True, blank=True)
     active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
+    @property
+    def is_physical(self):
+        return self.platform in self.PHYSICAL_PLATFORMS
+
     class Meta:
         constraints = [models.CheckConstraint(
-            condition=Q(sale_cents__isnull=False, sale_cents__gt=0) | Q(sale_cents__isnull=True, active=False),
+            condition=(Q(sale_cents__isnull=False, sale_cents__gt=0) | Q(sale_cents__isnull=True, active=False)
+                       | Q(platform__in=['eSIM 空白卡', 'eSIM 读卡器'], sale_cents__isnull=True, usdt_cents__gt=0)),
             name='valid_product_price_for_availability')]
 
 
@@ -209,6 +228,12 @@ class USDTCheckout(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     product = models.ForeignKey(Product, on_delete=models.PROTECT)
     product_name = models.CharField(max_length=80)
+    fulfillment = models.CharField(max_length=12, default='digital', choices=[('digital', '卡密'), ('physical', '实物')])
+    shipping_encrypted = models.TextField(blank=True)
+    stock_reserved = models.BooleanField(default=False)
+    carrier = models.CharField(max_length=60, blank=True)
+    tracking_number = models.CharField(max_length=100, blank=True)
+    shipped_at = models.DateTimeField(null=True, blank=True)
     face_cents = models.PositiveIntegerField()
     network = models.CharField(max_length=20)
     address = models.CharField(max_length=44)

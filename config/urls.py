@@ -2,10 +2,15 @@ from django.urls import path
 from recharge import guest_views as views
 from recharge.views import health, ops_products
 from recharge import catalog_views as catalog
-from recharge import ip_blocks, usdt_views
+from recharge import blog_views, ip_blocks, usdt_views, shipping_views
 
 urlpatterns = [
     path('', catalog.catalog, name='home'),
+    path('blog/', blog_views.index, name='blog'),
+    path('blog/<uuid:pk>/', blog_views.detail, name='blog-detail'),
+    path('admin/blog/', blog_views.manage, name='blog-admin'),
+    path('admin/blog/new/', blog_views.edit, name='blog-create'),
+    path('admin/blog/<uuid:pk>/', blog_views.edit, name='blog-edit'),
     path('redeem', views.index, name='redeem'),
     path('products', catalog.catalog, name='catalog'),
     path('products/services/<slug:platform>', catalog.service_detail, name='service-detail'),
@@ -17,6 +22,9 @@ urlpatterns = [
     path('api/ops/ip-blocks', ip_blocks.entries),
     path('admin/products', catalog.manage, name='products-admin'),
     path('api/ops/products', ops_products),
+    path('admin/shipments', shipping_views.manage, name='shipments-admin'),
+    path('api/ops/shipments', shipping_views.orders),
+    path('api/ops/shipments/<uuid:pk>/ship', shipping_views.ship),
     path('admin', views.admin), path('admin/', views.admin), path('healthz', health),
     path('api/session', views.session),
     path('api/admin/login', views.admin_login), path('api/admin/logout', views.admin_logout),

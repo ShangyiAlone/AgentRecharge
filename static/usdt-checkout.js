@@ -14,6 +14,9 @@
     mail_pending: '已确认到账，正在发送卡密邮件。',
     mail_review: '已确认到账，邮件发送异常。请提供订单编号联系客服。',
     sent: '发信服务已接收卡密邮件，请检查收件箱。',
+    paid: '已确认付款，等待商家发货。',
+    shipped: '商品已发货，请查看物流信息。',
+    test_paid: '测试付款已确认，不会实际发货。',
   };
   let csrf;
   let order;
@@ -44,6 +47,8 @@
     $('usdt-id').textContent = result.id;
     $('usdt-email').textContent = result.email || '';
     $('usdt-email-row').hidden = !result.email;
+    $('usdt-tracking-row').hidden = !result.tracking_number;
+    $('usdt-tracking').textContent = [result.carrier, result.tracking_number].filter(Boolean).join(' · ');
     $('usdt-expiry').textContent = new Date(result.expires_at).toLocaleString(I18N.locale);
     $('usdt-address').value = result.address;
     $('usdt-contract').value = result.contract;
@@ -53,8 +58,8 @@
     if (!result.address_qr) qr.removeAttribute('src');
     message.textContent = I18N.t(states[result.status]);
     confirm.hidden = !['awaiting', 'expired', 'mismatch', 'checking'].includes(result.status);
-    $('usdt-order-actions').hidden = !['expired', 'mismatch', 'sent'].includes(result.status);
-    if (result.address_qr || ['awaiting', 'checking', 'mail_pending'].includes(result.status)) schedule();
+    $('usdt-order-actions').hidden = !['expired', 'mismatch', 'sent', 'shipped', 'test_paid'].includes(result.status);
+    if (result.address_qr || ['awaiting', 'checking', 'mail_pending', 'paid'].includes(result.status)) schedule();
   }
 
   function schedule() {

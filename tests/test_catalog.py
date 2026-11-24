@@ -68,7 +68,7 @@ class CatalogTests(TestCase):
 
     def test_empty_catalog_and_product_text_are_safe(self):
         Product.objects.filter(platform='GPT').update(active=False)
-        self.assertContains(self.client.get('/products'), 'class="store-empty"', count=3)
+        self.assertContains(self.client.get('/products'), 'class="store-empty"', count=5)
         self.assertNotContains(self.client.get('/products'), 'class="product-card"')
         self.product.name = '<script>alert(1)</script>'
         self.product.active = True
@@ -110,7 +110,7 @@ class CatalogTests(TestCase):
     def test_empty_categories_show_no_products_and_legacy_links_redirect(self):
         home = self.client.get('/')
         self.assertContains(home, 'class="product-card"', count=1)
-        self.assertContains(home, 'class="store-empty"', count=2)
+        self.assertContains(home, 'class="store-empty"', count=4)
         for platform, slug in (('Gemini', 'gemini'), ('Claude Code', 'claude-code')):
             catalog = self.client.get('/products', {'type': platform})
             self.assertContains(catalog, 'class="store-empty"', count=1)

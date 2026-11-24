@@ -1,0 +1,7 @@
+{% if page.paginator.num_pages > 1 %}
+<nav class="blog-pagination" aria-label="分页">
+  {% if page.has_previous %}<a href="?page={{ page.previous_page_number }}" data-i18n="上一页">上一页</a>{% endif %}
+  <span>{{ page.number }} / {{ page.paginator.num_pages }}</span>
+  {% if page.has_next %}<a href="?page={{ page.next_page_number }}" data-i18n="下一页">下一页</a>{% endif %}
+</nav>
+{% endif %}

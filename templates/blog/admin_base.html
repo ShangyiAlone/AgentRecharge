@@ -1,0 +1,14 @@
+{% extends 'blog/base.html' %}
+{% load static %}
+{% block metadata %}<meta name="robots" content="noindex,nofollow,noarchive">{% endblock %}
+{% block body_attributes %}class="store-page store-admin"{% endblock %}
+{% block navigation %}{% endblock %}
+{% block styles %}{{ block.super }}<link rel="stylesheet" href="{% static 'admin.css' %}">{% endblock %}
+{% block content %}
+<div class="admin-shell has-sidebar">
+  {% include 'admin_nav.html' with admin_section='blog' %}
+  <div class="admin-content">
+    {% block blog_admin %}{% endblock %}
+  </div>
+</div>
+{% endblock %}

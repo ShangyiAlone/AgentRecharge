@@ -1,5 +1,6 @@
 """On-chain order matching and durable email delivery."""
 import logging
+import json
 import secrets
 from datetime import timedelta
 from urllib.parse import urlsplit
@@ -7,11 +8,12 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
+from django.db.models import F
 from django.utils import timezone
 
 from . import usdt_chain
 from .card_mail import CARD_TEMPLATE_VERSION, card_delivery
-from .models import USDTCheckout
+from .models import Product, USDTCheckout
 from .redemption import generate_card
 from .security import Problem, decrypt, encrypt
 from .services import audit
@@ -48,7 +50,7 @@ def networks():
     return result
 
 
-def create_quote(product, network, email):
+def create_quote(product, network, email, shipping=None):
     config = networks().get(network)
     if not config:
         raise Problem('所选付款网络暂不可用。', 503)
@@ -62,11 +64,27 @@ def create_quote(product, network, email):
     encrypted = encrypt(email)
     for _ in range(15):
         # Each address uses every amount at most once, including expired orders.
-        amount = product.usdt_cents * 10_000 + secrets.randbelow(9_999) + 1
         try:
             with transaction.atomic():
+                # Lock the product as well as the order: a stale catalog page must
+                # not oversell stock or use prices changed by the operator.
+                current = Product.objects.select_for_update().get(pk=product.pk)
+                if not current.active or not current.usdt_cents or (not current.is_physical and (
+                    not current.sale_cents or current.sale_cents > settings.MAX_ORDER_CENTS)):
+                    raise Problem('该商品暂不可购买。', 409)
+                if current.platform != 'GPT' and not current.is_physical:
+                    raise Problem('该商品暂未开通 USDT。', 404)
+                if current.is_physical:
+                    if not shipping:
+                        raise Problem('请填写完整的收货信息。')
+                    if not Product.objects.filter(pk=current.pk, stock__gt=0).update(stock=F('stock') - 1):
+                        raise Problem('商品库存不足。', 409)
+                amount = current.usdt_cents * 10_000 + secrets.randbelow(9_999) + 1
                 return USDTCheckout.objects.create(
-                    product=product, product_name=product.name, face_cents=product.sale_cents,
+                    product=current, product_name=current.name, face_cents=0 if current.is_physical else current.sale_cents,
+                    fulfillment='physical' if current.is_physical else 'digital',
+                    shipping_encrypted=encrypt(json.dumps(shipping, ensure_ascii=False)) if current.is_physical else '',
+                    stock_reserved=current.is_physical,
                     network=network, address=address, contract=contract, micro_amount=amount,
                     email_encrypted=encrypted, expires_at=timezone.now() + PAYMENT_PERIOD,
                 )
@@ -86,12 +104,22 @@ def accept_payment(order, candidate):
         current = USDTCheckout.objects.select_for_update().get(pk=order.pk)
         if current.txid or current.candidate_txid != candidate:
             return
+        if current.fulfillment == 'physical' and not current.stock_reserved:
+            raise ChainUnavailable('Physical inventory reservation is no longer available')
         current.txid = candidate
         current.confirmed_at = timezone.now()
         current.check_at = None
         current.mail_retry_at = current.confirmed_at
         # Persist the transaction claim before issuing a card, inside the same DB transaction.
         current.save(update_fields=['txid', 'confirmed_at', 'check_at', 'mail_retry_at'])
+        if current.fulfillment == 'physical':
+            # Testnet receipts never create a shipment or consume real inventory.
+            if current.network in ('tron-shasta', 'bsc-testnet') and current.stock_reserved:
+                Product.objects.filter(pk=current.product_id).update(stock=F('stock') + 1)
+                current.stock_reserved = False
+                current.save(update_fields=['stock_reserved'])
+            audit(issuer(), 'usdt.physical_paid', current, network=current.network, txid=candidate)
+            return
         if current.network in ('tron-shasta', 'bsc-testnet'):
             raw = 'TEST-' + current.pk.hex.upper()
         else:
@@ -114,6 +142,7 @@ def reject_candidate(order, candidate):
 
 
 def check_due_payments(now):
+    release_expired_stock(now)
     due = USDTCheckout.objects.filter(txid__isnull=True, check_at__lte=now).order_by('check_at')[:20]
     for order in due:
         candidate = order.candidate_txid
@@ -163,9 +192,9 @@ def send_due_mail(now):
             result = usdt_chain.post_json('https://api.resend.com/emails', {
                 'from': settings.USDT_MAIL_FROM,
                 'to': [decrypt(order.email_encrypted)],
-                **card_delivery(product_name=order.product_name, order_id=order.pk,
+                **(physical_receipt(order) if order.fulfillment == 'physical' else card_delivery(product_name=order.product_name, order_id=order.pk,
                                 card_code=decrypt(order.code_encrypted), test_only=order.card_id is None,
-                                version=version, cover_path='products/chatgpt-email.jpg'),
+                                version=version, cover_path='products/chatgpt-email.jpg')),
             }, {
                 'Authorization': 'Bearer ' + settings.RESEND_API_KEY,
                 'Idempotency-Key': f'usdt-order/{order.pk}',
@@ -179,3 +208,25 @@ def send_due_mail(now):
             continue
         USDTCheckout.objects.filter(pk=order.pk).update(
             mail_id=mail_id, mail_retry_at=None, email_encrypted='', code_encrypted='')
+
+
+def physical_receipt(order):
+    test = order.network in ('tron-shasta', 'bsc-testnet')
+    notice = '测试订单，仅供测试，不会实际发货。' if test else '已确认付款，商家将在 48 小时内按收货信息发货。'
+    return {'subject': 'AgentRecharge · 实物订单付款确认',
+            'text': f'商品：{order.product_name}\n订单编号：{order.pk}\n{notice}\n'
+                    '本订单为实物商品，不发放充值兑换码。请保留订单编号，发货及售后可联系商家。\n'}
+
+
+def release_expired_stock(now):
+    # Retain reservations through the same late-verification window as payments.
+    ids = list(USDTCheckout.objects.filter(stock_reserved=True, txid__isnull=True,
+               expires_at__lt=now - CHECK_PERIOD).values_list('pk', flat=True)[:200])
+    for pk in ids:
+        with transaction.atomic():
+            order = USDTCheckout.objects.select_for_update().get(pk=pk)
+            if order.stock_reserved and not order.txid:
+                Product.objects.filter(pk=order.product_id).update(stock=F('stock') + 1)
+                order.stock_reserved = False
+                order.shipping_encrypted = ''
+                order.save(update_fields=['stock_reserved', 'shipping_encrypted'])

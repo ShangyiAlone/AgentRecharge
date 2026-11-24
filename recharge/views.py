@@ -122,7 +122,8 @@ def user_json(user):
 def product_json(product):
     return {'id': str(product.pk), 'name': product.name, 'platform': product.platform,
             'description': product.description, 'details': product.details, 'target_label': product.target_label,
-            'target_help': product.target_help, 'sale_cents': product.sale_cents, 'usdt_cents': product.usdt_cents, 'active': product.active}
+            'target_help': product.target_help, 'sale_cents': product.sale_cents, 'usdt_cents': product.usdt_cents,
+            'stock': product.stock, 'is_physical': product.is_physical, 'active': product.active}
 
 
 def purchase_json(purchase, operator=False):
@@ -304,13 +305,22 @@ def ops_products(request, data):
     if type(data.get('active')) is not bool:
         raise Problem('请明确设置上架状态。')
     fields['active'] = data['active']
-    fields['sale_cents'] = None if data.get('sale_cents') is None and not fields['active'] else cents_field(data, 'sale_cents')
+    physical = fields['platform'] in Product.PHYSICAL_PLATFORMS
+    fields['sale_cents'] = None if physical or data.get('sale_cents') is None and not fields['active'] else cents_field(data, 'sale_cents')
     if 'usdt_cents' in data:
         fields['usdt_cents'] = None if data['usdt_cents'] is None else cents_field(data, 'usdt_cents')
-        if fields['usdt_cents'] and fields['platform'] != 'GPT':
-            raise Problem('USDT 卡密目前仅支持 GPT 商品。')
-    elif fields['platform'] != 'GPT':
+        if fields['usdt_cents'] and fields['platform'] not in ('GPT', *Product.PHYSICAL_PLATFORMS):
+            raise Problem('USDT 支付仅支持 GPT 与实物商品。')
+    elif fields['platform'] not in ('GPT', *Product.PHYSICAL_PLATFORMS):
         fields['usdt_cents'] = None
+    if 'stock' in data:
+        stock = data['stock']
+        if fields['platform'] in Product.PHYSICAL_PLATFORMS:
+            if type(stock) is not int or not 0 <= stock <= 1_000_000:
+                raise Problem('实物库存需为 0 至 1000000 的整数。')
+            fields['stock'] = stock
+        else:
+            fields['stock'] = None
     if 'details' in data:
         details = data['details']
         if not isinstance(details, str) or len(details) > 4000:
@@ -322,10 +332,20 @@ def ops_products(request, data):
     with transaction.atomic():
         if data.get('id'):
             product = Product.objects.select_for_update().get(pk=services.request_uuid(data, 'id'))
+            if product.platform != fields['platform'] and product.usdtcheckout_set.exists():
+                raise Problem('已有付款订单的商品不能更改商品类型。')
+            if fields['platform'] in Product.PHYSICAL_PLATFORMS and fields.get('stock', product.stock) is None:
+                raise Problem('请设置实物库存。')
+            if physical and fields['active'] and not fields.get('usdt_cents', product.usdt_cents):
+                raise Problem('实物商品上架前需设置 USDT 售价。')
             for key, value in fields.items():
                 setattr(product, key, value)
             product.save()
         else:
+            if physical and fields['active'] and not fields.get('usdt_cents'):
+                raise Problem('实物商品上架前需设置 USDT 售价。')
+            if fields['platform'] in Product.PHYSICAL_PLATFORMS and fields.get('stock') is None:
+                raise Problem('请设置实物库存。')
             if Product.objects.count() >= 100:
                 raise Problem('最多配置 100 个商品。')
             product = Product.objects.create(**fields)

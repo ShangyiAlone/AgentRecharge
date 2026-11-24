@@ -2,6 +2,7 @@ from decimal import Decimal
 from urllib.parse import urlencode
 
 from django.conf import settings
+from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -10,7 +11,8 @@ from django.views.decorators.http import require_GET
 from .models import Product
 from .usdt import networks
 
-COVERS = {'GPT': 'chatgpt.webp', 'Gemini': 'gemini.png', 'Claude Code': 'claude.webp'}
+COVERS = {'GPT': 'chatgpt.webp', 'Gemini': 'gemini.png', 'Claude Code': 'claude.webp',
+          'eSIM 空白卡': 'esim-card.png', 'eSIM 读卡器': 'esim-reader-01.png'}
 CATALOG_PLATFORMS = tuple(COVERS)
 SERVICE_SLUGS = {platform.lower().replace(' ', '-'): platform for platform in CATALOG_PLATFORMS}
 USDT_NETWORK_LABELS = {
@@ -22,13 +24,16 @@ USDT_NETWORK_LABELS = {
 
 
 def available_products():
-    return Product.objects.filter(platform__in=CATALOG_PLATFORMS, active=True, sale_cents__gt=0).order_by('sale_cents', 'name', 'pk')
+    return Product.objects.filter(Q(sale_cents__gt=0) | Q(platform__in=Product.PHYSICAL_PLATFORMS, usdt_cents__gt=0),
+                                  platform__in=CATALOG_PLATFORMS, active=True).order_by('sale_cents', 'name', 'pk')
 
 
 def display_price(product):
-    product.price_text = f'{Decimal(product.sale_cents) / 100:.2f}'
+    product.price_text = f'{Decimal(product.sale_cents) / 100:.2f}' if product.sale_cents is not None else ''
     product.detail_url = reverse('product-detail', args=[product.pk])
     product.cover = 'products/' + COVERS[product.platform]
+    product.usdt_price_text = f'{Decimal(product.usdt_cents) / 100:.2f}' if product.usdt_cents else None
+    product.gallery = [f'products/esim-reader-{index:02d}.png' for index in range(2, 6)] if product.platform == 'eSIM 读卡器' else []
     return product
 
 
@@ -52,11 +57,15 @@ def detail(request, pk):
     product = display_price(get_object_or_404(available_products(), pk=pk))
     usdt_network_labels = []
     usdt_price_text = None
-    if product.platform == 'GPT' and product.usdt_cents and product.sale_cents <= settings.MAX_ORDER_CENTS:
+    if (product.is_physical or product.platform == 'GPT' and product.sale_cents <= settings.MAX_ORDER_CENTS) and product.usdt_cents:
         usdt_network_labels = [USDT_NETWORK_LABELS[network] for network in networks()]
         if usdt_network_labels:
             units, cents = divmod(product.usdt_cents, 100)
             usdt_price_text = f'{units}.{cents:02d}' if cents else str(units)
+    if product.is_physical:
+        usdt_price_text = product.usdt_price_text
+        if not product.stock:
+            usdt_network_labels = []
     return render(request, 'product_detail.html', {
         'product': product,
         'usdt_network_labels': usdt_network_labels,

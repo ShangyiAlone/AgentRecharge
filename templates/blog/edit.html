@@ -1,0 +1,28 @@
+{% extends 'blog/admin_base.html' %}
+{% block title %}{% if post %}编辑文章{% else %}写文章{% endif %} · AgentRecharge{% endblock %}
+{% block blog_admin %}
+<div class="store-admin-heading">
+  <h1>{% if post %}编辑文章{% else %}写文章{% endif %}</h1>
+  <a href="{% url 'blog-admin' %}">返回文章列表</a>
+</div>
+<form method="post" class="blog-editor panel">
+  {% csrf_token %}
+  {{ form.non_field_errors }}
+  {% for field in form %}
+    <div class="field">
+      {{ field.label_tag }}
+      {{ field }}
+      {{ field.errors }}
+    </div>
+  {% endfor %}
+  <div class="blog-editor-actions">
+    {% if post.published_at %}
+      <button class="button" type="submit" name="action" value="save">更新已发布文章</button>
+      <button class="button secondary" type="submit" name="action" value="unpublish">撤回为草稿</button>
+    {% else %}
+      <button class="button secondary" type="submit" name="action" value="save">保存草稿</button>
+      <button class="button" type="submit" name="action" value="publish">发布文章</button>
+    {% endif %}
+  </div>
+</form>
+{% endblock %}
