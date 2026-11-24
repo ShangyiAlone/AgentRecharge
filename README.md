@@ -151,6 +151,8 @@ docker compose exec app python manage.py check --deploy --fail-level WARNING
 bash scripts/deploy.sh
 ```
 
+服务器访问默认 PyPI 源较慢时，可临时指定可信的公开镜像：`DEPLOY_PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple bash scripts/deploy.sh`。依赖仍按锁文件校验哈希，该参数仅用于镜像构建。
+
 脚本先在 `/var/backups/agentrecharge` 创建仅当前用户可读的数据库、配置和旧版本备份，保留旧镜像，再从 `origin/main` 快进更新、构建、校验代理配置、迁移数据库并更新服务。不会覆盖 `.env`，不会删除数据库卷；存在已跟踪的服务器本地改动时拒绝继续。私有仓库的个人 GitHub 令牌不应保存在服务器上。
 
 管理员浏览器助手运行在本机，不在 Docker 中运行。源站与外层反向代理都要允许 256KB JSON 请求，但无需开放远程调试或 VNC 端口。

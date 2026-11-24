@@ -2,6 +2,7 @@ FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 COPY requirements.txt ./
+ARG PIP_INDEX_URL=https://pypi.org/simple
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt && useradd --create-home --uid 10001 app
 COPY . .
 # collectstatic 必须以生产模式运行才会生成静态文件 manifest（Whitenoise 运行时需要）。

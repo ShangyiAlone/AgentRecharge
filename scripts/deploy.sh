@@ -26,7 +26,7 @@ echo "Backup ready: $deploy_backup"
 git fetch origin main
 git merge --ff-only origin/main
 docker compose config --quiet
-docker compose build app migrate
+docker compose build --build-arg "PIP_INDEX_URL=${DEPLOY_PIP_INDEX_URL:-https://pypi.org/simple}" app migrate
 docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile
 docker compose run --rm --no-deps migrate
 docker compose up -d --no-deps app
