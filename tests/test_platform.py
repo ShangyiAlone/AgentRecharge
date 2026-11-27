@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, OperationalError, close_old_connections, connections, transaction
 from django.test import Client, RequestFactory, TestCase, TransactionTestCase, override_settings
@@ -241,7 +242,7 @@ class PlatformTests(TestCase):
         self.as_operator()
         self.assertEqual(self.client.get('/api/ops/dashboard').status_code, 200)
         session = self.client.session
-        session['operator_mfa_at'] = time.time() - 86401
+        session['operator_mfa_at'] = time.time() - (settings.OPERATOR_SESSION_SECONDS + 1)
         session.save()
         self.assertEqual(self.client.get('/api/ops/dashboard').status_code, 401)
 

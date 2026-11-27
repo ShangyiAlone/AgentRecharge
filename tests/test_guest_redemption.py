@@ -8,6 +8,7 @@ from datetime import timedelta
 from threading import Barrier
 from unittest.mock import MagicMock, patch
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.db import OperationalError, connections, transaction, IntegrityError
@@ -177,11 +178,11 @@ class GuestTests(TestCase):
         self.assertEqual(self.client.get('/admin')['X-Robots-Tag'],'noindex, nofollow, noarchive')
         self.assertEqual(self.client.get('/api/ops/dashboard').status_code,401)
         c=self.ops_client();self.assertEqual(c.get('/api/ops/dashboard').status_code,200)
-        s=c.session;s['operator_mfa_at']=time.time()-86399;s.save()
+        s=c.session;s['operator_mfa_at']=time.time()-(settings.OPERATOR_SESSION_SECONDS-1);s.save()
         self.assertEqual(c.get('/api/ops/dashboard').status_code,200)
         self.assertTrue(c.get('/api/session').json()['operator']['mfa_fresh'])
         agent,token=self.pair(c)
-        s=c.session;s['operator_mfa_at']=time.time()-86401;s.save()
+        s=c.session;s['operator_mfa_at']=time.time()-(settings.OPERATOR_SESSION_SECONDS+1);s.save()
         self.assertEqual(c.get('/api/ops/dashboard').status_code,401)
         self.assertFalse(c.get('/api/session').json()['operator']['mfa_fresh'])
         # The paired token keeps working after the web session's MFA window expires.
@@ -218,8 +219,8 @@ class GuestTests(TestCase):
         payload['totp']=totp_code(TOTP_SECRET,int(time.time())//30)
         response=self.post('admin/login',payload)
         self.assertEqual(response.status_code,200)
-        self.assertEqual(self.client.session.get_expiry_age(),86400)
-        self.assertEqual(response.cookies['sessionid']['max-age'],86400)
+        self.assertEqual(self.client.session.get_expiry_age(),settings.OPERATOR_SESSION_SECONDS)
+        self.assertEqual(response.cookies['sessionid']['max-age'],settings.OPERATOR_SESSION_SECONDS)
         self.assertFalse(self.client.session.get_expire_at_browser_close())
         self.assertEqual(self.post('admin/login',payload,Client()).status_code,401)
 
