@@ -31,7 +31,7 @@ bash scripts/dev.sh
 - 支付卡池按 `agent` 字段隔离：主站订单只能绑定主站卡，代理订单只能绑定同一代理的卡；预留、登记已使用和卡密作废都会校验归属。
 - 代理生成的卡密带 `agent` 归属；客户在主站兑换后，订单自动归到该代理，并由管理员使用同一代理的支付卡人工履约。
 - 管理员可在代理管理中查看每个代理的支付卡数、未用卡密、订单数和成交金额，并停用/启用代理账号。
-- 「出口 IP」保留原来的 `ProxyEndpoint`/`ProxyLease` 功能，是独立的网络资源，与经销商无关。
+- 「出口 IP」模块已从后台移除：页面、接口和订单自动租用全部下线；数据库中的旧表保留，避免误删历史配置。
 
 没有管理员时，在私密终端创建（没有默认密码）：
 
@@ -109,6 +109,7 @@ uv pip install --python .venv/bin/python --require-hashes -r requirements-browse
 - 同一份付款资料目录一次只允许一个配置窗口或助手进程使用。付款模式一次只领取一个订单；请先在后台登记本单结果、等待窗口关闭，再打开下一单。
 - Google 登录、Chrome 付款设置保存在本机 `.payment-browser/`，目录权限为 `700`，不复用日常 Chrome profile，不上传这些资料到服务器。该目录被 Git 和 Docker 构建排除。
 - 网络记录：付款模式下每单的请求/响应实时写入 `.payment-browser/logs/net-*.jsonl`（本地、权限 `600`，卡号/CVC、token 字段与 Cookie/Authorization 头在落盘前打码）；页面跳转、会话过期或 DevTools 关闭都不影响记录，付款成功后官网的 `?refresh_account=true` 整页刷新会被拦下以保留原页面。需要分析时导出标准 HAR：`.venv/bin/python scripts/fulfillment_browser.py --export-har .payment-browser/logs/net-xxx.jsonl -o order.har`。可用 `ASSISTANT_NETWORK_LOG=0` 关闭记录、`ASSISTANT_BLOCK_NAVIGATION=0` 关闭导航拦截，`ASSISTANT_NETWORK_LOG_DIR` 指定日志目录。
+- 不保存付款信息：支付确认 `POST /backend-api/payments/checkout/confirm` 的 `save_payment_method_for_reuse` 会被强制改为 `false`；即使页面勾选了「将付款信息保存至 OpenAI OpCo, LLC，以便日后购买时使用」，这张卡也不会留存到账户。
 - 自动续费：付款模式下，助手以本单 `checkout/confirm` 完成响应或 `refresh_account=true` 跳转作为付款完成信号，随后在**独立标签页**里优先调用官方取消接口 `POST /backend-api/subscriptions/cancel`（`chatgpt-account-id` 头 + `{"account_id": ...}`，账户 ID 来自已核对的订单身份），并用 `GET /backend-api/subscriptions` 复核 `will_renew=false`（当月权益保留到 `active_until`，下月不会从这张卡扣款）。接口不可用时回退为点击「Cancel plan → Cancel」。结果写入 `.payment-browser/logs/renewal.jsonl`（本地、权限 `600`）；没有付款成功信号时绝不动作，无法确认时保留 Billing 页面并在终端提示手动取消。可用 `ASSISTANT_AUTO_CANCEL_RENEWAL=0` 关闭该行为。
 - 启动、订单结束/停止、助手退出时关闭订单标签页，清理非 Google 网站的 Cookie、已访问来源的本地存储及缓存，保留 Google 登录和 Chrome 付款资料；打开失败时窗口保留供手动接手，在后台登记本单结果后自动关闭（手动关闭标签页同样生效），关闭时执行同样的清理。每次仍需核对订单邮箱和账户 ID，建单后才打开支付页。
 - 付款模式的浏览器数据会落盘。若强制终止或手动关闭整个 Chrome，清理可能无法完成，下次启动会再次清理已知订单站点及非 Google Cookie；这不保证磁盘上的历史记录或崩溃残留被彻底擦除。使用完可改回默认临时模式；如需移除付款资料，先关闭助手和 Chrome，再在本机删除 `.payment-browser/`。

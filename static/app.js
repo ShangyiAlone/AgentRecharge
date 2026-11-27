@@ -163,7 +163,6 @@ function renderOrder(){
  const cityRow=metaText(['region','area'])||(geo?.geo?.city?`${geo.geo.city} (${derived})`:'');
  const accountRows=[[t('邮箱'),o.email],[t('Session 套餐'),o.plan_type],
   [t('账单IP'),ipRow],[t('账单国家'),countryRow||t('未提供')],[t('账单城市'),cityRow||t('未提供')],[t('面值'),money(o.face_cents)],
-  [t('代理出口'),o.proxy?`${o.proxy.label} (${o.proxy.country||'—'}) · ${o.proxy.protocol}://${o.proxy.host}`:t('未使用代理')],
    [t('支付卡'),o.payment_card?`${o.payment_card.brand.toUpperCase()} ···· ${o.payment_card.last4}`:t('未选择')],
    [t('代理归属'),o.agent_name||t('主站')],
    [t('接手管理员'),o.assigned_to||t('尚未接手')],[t('提交时间'),date(o.created_at)]];

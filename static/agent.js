@@ -242,10 +242,29 @@
     $('#redeem-empty').hidden = Boolean(state.redeem.length);
   }
 
+  function fillRedeemProducts(products) {
+    const select = $('#redeem-plan');
+    const previous = select.value;
+    select.replaceChildren(new Option('选择 GPT 商品', ''));
+    for (const product of products || []) {
+      const option = new Option(`${product.name} · ${money(product.sale_cents)}`, product.name);
+      option.dataset.cents = product.sale_cents;
+      select.add(option);
+    }
+    const empty = !(products || []).length;
+    if (empty) select.replaceChildren(new Option('暂无可生成的 GPT 商品，请联系管理员上架', ''));
+    select.disabled = empty;
+    $('#redeem-form [type="submit"]').disabled = empty;
+    if (!empty && previous && [...select.options].some(option => option.value === previous)) {
+      select.value = previous;
+    }
+  }
+
   async function loadRedeem() {
     redeemStatus.textContent = '';
     const result = await api('/api/agent/redeem-cards');
     state.redeem = result.items;
+    fillRedeemProducts(result.products);
     metrics($('#redeem-stats'), [
       ['总数', result.stats.total], ['未使用', result.stats.unused],
       ['已兑换', result.stats.used], ['已作废', result.stats.revoked],
@@ -353,6 +372,10 @@
   });
 
   $('#card-add').addEventListener('click', () => cardForm(null));
+  $('#redeem-plan').addEventListener('change', event => {
+    const cents = Number(event.target.selectedOptions[0]?.dataset.cents);
+    if (cents > 0) $('#redeem-form [name="face"]').value = (cents / 100).toFixed(2);
+  });
   $('#redeem-form').addEventListener('submit', event => {
     event.preventDefault();
     generateRedeem(event.target);

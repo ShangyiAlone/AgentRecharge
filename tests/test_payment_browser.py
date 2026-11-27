@@ -14,7 +14,39 @@ from django.test import SimpleTestCase
 from scripts.fulfillment_browser import (
     ApiError, OrderOpenError, PaymentBrowser, PaymentContext, google_host, open_order,
     main, payment_profile_lock, prepare_payment_profile, run, NativeChrome, setup_payment_browser, startup_request,
+    forbid_saving_payment, without_saved_payment,
 )
+
+
+class PaymentSavingTests(SimpleTestCase):
+    def test_confirm_body_never_saves_the_card(self):
+        body = json.dumps({'checkout_session_id': 'oaics_synthetic', 'confirm_token': 'ctoken_synthetic',
+                           'save_payment_method_for_reuse': True})
+        payload = json.loads(without_saved_payment(body))
+        self.assertFalse(payload['save_payment_method_for_reuse'])
+        self.assertEqual(payload['confirm_token'], 'ctoken_synthetic')
+        self.assertEqual(payload['checkout_session_id'], 'oaics_synthetic')
+
+    def test_confirm_body_gets_explicit_false_when_flag_is_missing(self):
+        payload = json.loads(without_saved_payment(json.dumps({'checkout_session_id': 'oaics_synthetic'})))
+        self.assertIs(payload['save_payment_method_for_reuse'], False)
+
+    def test_non_json_body_is_untouched(self):
+        self.assertEqual(without_saved_payment('a=1&b=2'), 'a=1&b=2')
+        self.assertIsNone(without_saved_payment(None))
+
+    def test_context_route_rewrites_every_confirm(self):
+        context = MagicMock()
+        forbid_saving_payment(context)
+        pattern, handler = context.route.call_args.args
+        self.assertIn('/backend-api/payments/checkout/confirm', pattern)
+        route = MagicMock()
+        route.request.post_data = json.dumps(
+            {'checkout_session_id': 'oaics_synthetic', 'save_payment_method_for_reuse': True})
+        handler(route)
+        sent = json.loads(route.continue_.call_args.kwargs['post_data'])
+        self.assertIs(sent['save_payment_method_for_reuse'], False)
+        self.assertEqual(sent['checkout_session_id'], 'oaics_synthetic')
 
 
 class PaymentProfileTests(SimpleTestCase):

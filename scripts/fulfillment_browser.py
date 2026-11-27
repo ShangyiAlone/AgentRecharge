@@ -40,6 +40,9 @@ except ImportError:  # pragma: no cover - 以包方式导入时走这里
 PAYMENT_PROFILE = Path(__file__).resolve().parents[1] / '.payment-browser'
 NETWORK_LOG_DIR = PAYMENT_PROFILE / 'logs'
 PAYMENT_CONFIRM_PATH = '/backend-api/payments/checkout/confirm'
+# 官方支付页的「将付款信息保存至 OpenAI OpCo, LLC，以便日后购买时使用」复选框，
+# 最终只影响 confirm 请求里的 save_payment_method_for_reuse 字段；这里一律强制 false。
+PAYMENT_SAVE_FIELD = 'save_payment_method_for_reuse'
 PAYMENT_REFRESH_MARKER = 'refresh_account=true'
 PAYMENT_PENDING_MARKERS = ('next_action', 'requires_action', 'requires_confirmation',
                            'requires_payment_method')
@@ -303,6 +306,46 @@ class NativeChrome:
             self.bridge = None
 
 
+def without_saved_payment(post_data):
+    """Confirm body with card saving forced off; other bodies pass through unchanged."""
+    if not post_data:
+        return post_data
+    try:
+        payload = json.loads(post_data)
+    except (TypeError, ValueError):
+        return post_data
+    if not isinstance(payload, dict):
+        return post_data
+    payload[PAYMENT_SAVE_FIELD] = False
+    return json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
+
+
+def forbid_saving_payment(context):
+    """Force every checkout confirm to skip storing the card for future purchases.
+
+    The save checkbox is rendered by Stripe inside an iframe, so unchecking it in
+    the DOM is not reliable. Rewriting the confirm payload is authoritative: the
+    card is never attached to the account even if the box is left checked.
+    """
+    def handler(route):
+        try:
+            body = without_saved_payment(route.request.post_data)
+            if body is not None and body != route.request.post_data:
+                route.continue_(post_data=body)
+            else:
+                route.continue_()
+        except Exception:
+            try:
+                route.continue_()
+            except Exception:
+                pass
+    try:
+        context.route('**' + PAYMENT_CONFIRM_PATH, handler)
+    except Exception:
+        return None
+    return handler
+
+
 class PaymentContext:
     """Keep Google/payment preferences while cleaning order website sessions."""
     def __init__(self, context, shutdown=None):
@@ -311,6 +354,7 @@ class PaymentContext:
         self.closed = False
         self.recorder = None
         self.guard = NavigationGuard(context)
+        self.save_guard = forbid_saving_payment(context)
         self.payment_confirmed = False
         self.account_id = ''
         self.origins = set(ORDER_ORIGINS)
@@ -944,6 +988,7 @@ def open_order(browser, job, *, session_only=False, diagnose_session=False):
             context = browser.new_context(accept_downloads=False, proxy=job.get('proxy'))
         else:
             context = browser.new_context(accept_downloads=False, proxy=playwright_proxy(job.get('proxy')))
+            forbid_saving_payment(context)
         start_recording = getattr(context, 'start_recording', None)
         if callable(start_recording):
             start_recording(str(job.get('order_id') or ''))
@@ -1243,6 +1288,8 @@ def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only
         print('自动续费：检测到本单付款成功后，助手会在独立标签页取消该账户的自动续费（当月权益保留到到期日）；'
               '失败时保留 Billing 页面请手动处理，可用 ASSISTANT_AUTO_CANCEL_RENEWAL=0 关闭。')
         print('付款提醒：账单地址国家必须与浏览器出口国一致；用 Google Pay 时，钱包里这张卡的账单地址也要改成同一国。')
+        print('付款信息安全：支付确认会强制不保存付款信息（save_payment_method_for_reuse=false），'
+              '即使页面上的「日后购买时使用」被勾选也不会保存。')
     else:
         print(f'临时模式（{browser_name}）：每单使用独立会话，订单结束后清理。Ctrl+C 结束并关闭全部临时窗口。')
         print('临时模式不保留 Google 登录或付款资料；如需常驻 Google 账号与自动填卡，先运行 --setup-payment-browser 配置一次，再用 --browser-mode payment 接单。')

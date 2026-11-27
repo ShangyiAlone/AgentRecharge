@@ -9,7 +9,7 @@ from django.test import Client, TestCase
 from django.utils import timezone
 
 from recharge import card_vault
-from recharge.models import Agent, AgentInvite, PaymentCard, RedeemCard, RedemptionOrder
+from recharge.models import Agent, AgentInvite, PaymentCard, Product, RedeemCard, RedemptionOrder
 from recharge.security import Problem, digest, encrypt
 
 
@@ -120,6 +120,17 @@ class AgentPortalTests(TestCase):
             'confirmed': True, 'order_id': str(own_order.pk)})
         self.assertEqual(used.order_id, own_order.pk)
         self.assertIsNotNone(used.used_at)
+
+    def test_redeem_options_list_gpt_products_and_prices(self):
+        Product.objects.create(name='ChatGPT Plus 1 个月', platform='GPT', description='测试方案',
+                               sale_cents=110000, active=True)
+        Product.objects.create(name='Claude Pro 1 个月', platform='Claude', description='其他平台',
+                               sale_cents=90000, active=True)
+        Product.objects.create(name='ChatGPT 已下架方案', platform='GPT', description='已下架',
+                               sale_cents=50000, active=False)
+        payload = self.client.get('/api/agent/redeem-cards').json()
+        self.assertEqual([(item['name'], item['sale_cents']) for item in payload['products']],
+                         [('ChatGPT Plus 1 个月', 110000)])
 
     def test_guest_card_payload_hides_the_issuing_agent(self):
         raw = 'AR-' + secrets.token_hex(20).upper()

@@ -22,6 +22,7 @@ from django.views.decorators.http import require_GET
 
 from . import card_vault, redemption as service
 from .blog_views import operator_page
+from .catalog_views import available_products
 from .models import Agent, AgentInvite, PaymentCard, RedeemCard, RedemptionOrder
 from .security import Problem, decrypt, digest, password_field, text_field, throttle
 from .views import endpoint, ip
@@ -195,8 +196,11 @@ def redeem_cards(request, data):
     agent = request.agent_profile
     if request.method == 'GET':
         cards = RedeemCard.objects.filter(agent=agent).order_by('-created_at')
+        products = available_products().filter(
+            platform='GPT', sale_cents__lte=settings.MAX_ORDER_CENTS)
         return {
             'items': [service.card_json(card) for card in cards[:500]],
+            'products': list(products.values('id', 'name', 'sale_cents')),
             'stats': {
                 'total': cards.count(),
                 'unused': cards.filter(status='active', expires_at__gt=timezone.now()).count(),

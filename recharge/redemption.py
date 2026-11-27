@@ -14,7 +14,7 @@ from django.db.models import F
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from . import card_vault, proxy_pool
+from . import card_vault
 from .models import BrowserAgent, BrowserLaunch, BrowserPairing, DailyExposure, RedeemCard, RedemptionOrder
 from .security import Problem, cents_field, decrypt, digest, encrypt, text_field
 from .services import audit, request_uuid
@@ -184,10 +184,6 @@ def order_json(order, operator=False):
                       assigned_to=order.assigned_to.username if order.assigned_to else None,
                       cost_cents=order.cost_cents, payment_reference=order.payment_reference,
                       refund_reference=order.refund_reference,
-                      proxy={'id': str(order.proxy_id), 'label': order.proxy.label, 'country': order.proxy.country,
-                             'host': order.proxy.host, 'protocol': order.proxy.protocol}
-                      if order.proxy_id else None,
-                      proxy_assigned_at=order.proxy_assigned_at.isoformat() if order.proxy_assigned_at else None,
                       agent_id=str(order.agent_id) if order.agent_id else None,
                       agent_name=order.agent.name if order.agent_id else '',
                       payment_card=card_vault.card_json(card) if card else None,
@@ -294,7 +290,6 @@ def change_order(actor, pk, data):
             card_vault.mark_used(actor, card.pk, {
                 'confirmed': True, 'charged_cents': order.cost_cents,
                 'reference': order.payment_reference})
-        proxy_pool.release_proxy(order, outcome='ok')
     elif action == 'set_cost' and before == 'succeeded':
         order.cost_cents = cents_field(data, 'cost_cents', maximum=settings.MAX_ORDER_CENTS * 2)
         if len(order.payment_reference or '') < 6:
@@ -306,7 +301,6 @@ def change_order(actor, pk, data):
         card = getattr(order, 'payment_card', None)
         if card is not None and card.status == 'reserved':
             card_vault.release_card(actor, card.pk, {'confirmed': True})
-        proxy_pool.release_proxy(order, outcome='cancelled')
     elif action == 'refund' and before in ('queued', 'processing'):
         order.status = 'refund_pending'
         order.assigned_to = actor
@@ -315,7 +309,6 @@ def change_order(actor, pk, data):
         card = getattr(order, 'payment_card', None)
         if card is not None and card.status == 'reserved':
             card_vault.release_card(actor, card.pk, {'confirmed': True})
-        proxy_pool.release_proxy(order, outcome='cancelled')
     elif action == 'confirm_refund' and before == 'refund_pending':
         order.refund_reference = text_field(data, 'reference', 6)
         order.status = 'refunded'
@@ -386,8 +379,6 @@ def launch_order(actor, pk, data):
         raise Problem('浏览器助手未连接。请先在管理员电脑运行 scripts/fulfillment_browser.py。', 409)
     if BrowserLaunch.objects.filter(order=order, status__in=['pending', 'claimed'], expires_at__gt=timezone.now()).exists():
         raise Problem('此订单正在打开，请勿重复操作。', 409)
-    if data.get('direct') is not True:
-        proxy_pool.assign_proxy(actor, order, data.get('proxy_id'))
     if data.get('card_id'):
         try:
             card_id = uuid.UUID(str(data.get('card_id')))
@@ -497,8 +488,7 @@ def claim_launch(agent, agent_id):
     audit(user, 'browser.session_handoff', order, launch=str(job.pk))
     return {'id': str(job.pk), 'order_id': str(order.pk), 'email': bundle['email'],
             'account_id': bundle['account_id'], 'sessionToken': bundle.get('sessionToken', ''),
-            'accessToken': bundle['accessToken'], 'expires': order.credential_expires_at.isoformat(),
-            'proxy': proxy_pool.proxy_job(order.proxy)}
+            'accessToken': bundle['accessToken'], 'expires': order.credential_expires_at.isoformat()}
 
 
 @transaction.atomic
@@ -518,7 +508,5 @@ def report_launch(agent, data):
     order.browser_status = status
     if status == 'opened':
         order.browser_verified_at = timezone.now()
-    elif status in ('failed', 'closed'):
-        proxy_pool.release_proxy(order, outcome=status)
     order.save(update_fields=['browser_status', 'browser_verified_at'])
     audit(user, 'browser.' + status, order, launch=str(job.pk))
