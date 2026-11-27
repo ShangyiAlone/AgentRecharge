@@ -68,7 +68,7 @@ class CatalogTests(TestCase):
 
     def test_empty_catalog_and_product_text_are_safe(self):
         Product.objects.filter(platform='GPT').update(active=False)
-        self.assertContains(self.client.get('/products'), 'class="store-empty"', count=5)
+        self.assertContains(self.client.get('/products'), 'class="store-empty"', count=4)
         self.assertNotContains(self.client.get('/products'), 'class="product-card"')
         self.product.name = '<script>alert(1)</script>'
         self.product.active = True
@@ -110,7 +110,7 @@ class CatalogTests(TestCase):
     def test_empty_categories_show_no_products_and_legacy_links_redirect(self):
         home = self.client.get('/')
         self.assertContains(home, 'class="product-card"', count=1)
-        self.assertContains(home, 'class="store-empty"', count=4)
+        self.assertContains(home, 'class="store-empty"', count=3)
         for platform, slug in (('Gemini', 'gemini'), ('Claude Code', 'claude-code')):
             catalog = self.client.get('/products', {'type': platform})
             self.assertContains(catalog, 'class="store-empty"', count=1)
@@ -119,6 +119,20 @@ class CatalogTests(TestCase):
             self.assertRedirects(self.client.get(f'/products/services/{slug}'), f'/products?type={query}')
         self.assertEqual(self.client.get('/products/services/unknown').status_code, 404)
         self.assertEqual(self.client.get('/products', {'type': 'unknown'}).status_code, 404)
+
+    def test_esim_card_and_reader_share_the_network_category(self):
+        Product.objects.create(name='eSIM 测试空白卡', platform='eSIM 空白卡', sale_cents=1999)
+        Product.objects.create(name='eSIM 测试读卡器', platform='eSIM 读卡器', sale_cents=2999)
+        network = self.client.get('/products', {'type': 'network'})
+        self.assertContains(network, '网络设备')
+        self.assertContains(network, 'eSIM 测试空白卡')
+        self.assertContains(network, 'eSIM 测试读卡器')
+        self.assertNotContains(network, self.product.name)
+        legacy = self.client.get('/products', {'type': 'eSIM 空白卡'})
+        self.assertContains(legacy, 'eSIM 测试空白卡')
+        self.assertContains(legacy, 'eSIM 测试读卡器')
+        self.assertRedirects(self.client.get('/products/services/network'), '/products?type=network')
+        self.assertRedirects(self.client.get('/products/services/esim-card'), '/products?type=network')
 
     def test_platform_covers_and_claude_code_catalog(self):
         home = self.client.get('/')

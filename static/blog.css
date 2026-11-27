@@ -23,3 +23,9 @@
 .blog-editor { max-width: 850px; padding: clamp(16px, 4vw, 28px); }
 .blog-editor textarea { resize: vertical; font: inherit; line-height: 1.6; }
 .blog-editor .errorlist { color: #9c2727; padding-inline-start: 22px; }
+
+.blog-image-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; margin-top: 14px; }
+.blog-image-item { margin: 0; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: #faf8f3; }
+.blog-image-item img { display: block; width: 100%; height: 120px; object-fit: cover; border-radius: 8px; }
+.blog-image-item figcaption { margin: 8px 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.blog-image-item .button { width: 100%; }

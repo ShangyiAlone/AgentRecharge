@@ -15,7 +15,7 @@
             <td><a href="{% url 'blog-edit' post.pk %}">{{ post.title }}</a></td>
             <td>{% if post.published_at %}已发布{% else %}草稿{% endif %}</td>
             <td>{{ post.updated_at|date:'Y-m-d H:i' }}</td>
-            <td>{% if post.published_at %}<a href="{% url 'blog-detail' post.pk %}">查看文章</a>{% else %}<a href="{% url 'blog-edit' post.pk %}">编辑</a>{% endif %}</td>
+            <td>{% if post.published_at %}<a href="{% url 'blog-detail' post.pk %}">查看文章</a> · {% endif %}<a href="{% url 'blog-edit' post.pk %}">编辑</a></td>
           </tr>
         {% empty %}
           <tr><td colspan="4">暂无文章。</td></tr>

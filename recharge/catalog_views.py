@@ -14,7 +14,15 @@ from .usdt import networks
 COVERS = {'GPT': 'chatgpt.webp', 'Gemini': 'gemini.png', 'Claude Code': 'claude.webp',
           'eSIM 空白卡': 'esim-card.png', 'eSIM 读卡器': 'esim-reader-01.png'}
 CATALOG_PLATFORMS = tuple(COVERS)
+NETWORK_PLATFORMS = ('eSIM 空白卡', 'eSIM 读卡器')
+# 前端分类：eSIM 空白卡和读卡器在展示层合并为「网络设备」，商品 platform 字段保持不变。
+CATEGORIES = (('GPT', 'GPT'), ('Gemini', 'Gemini'), ('Claude Code', 'Claude Code'),
+              ('network', '网络设备'))
+CATEGORY_PLATFORMS = {key: (NETWORK_PLATFORMS if key == 'network' else (key,))
+                      for key, _ in CATEGORIES}
 SERVICE_SLUGS = {platform.lower().replace(' ', '-'): platform for platform in CATALOG_PLATFORMS}
+SERVICE_SLUGS.update({key.lower(): key for key, _ in CATEGORIES})
+SERVICE_SLUGS.update({'esim-card': 'network', 'esim-reader': 'network'})
 USDT_NETWORK_LABELS = {
     'tron': 'TRON (TRC-20)',
     'tron-shasta': 'TRON (TRC-20)',
@@ -51,15 +59,19 @@ def catalog(request):
     for product in products:
         product.usdt_network_labels = payment_network_labels(product)
     selected = request.GET.get('type', 'all')
-    if selected not in ('all', *CATALOG_PLATFORMS):
+    # 兼容旧链接：?type=eSIM%20空白卡 / eSIM%20读卡器 统一落到「网络设备」。
+    if selected in NETWORK_PLATFORMS:
+        selected = 'network'
+    if selected not in ('all', *CATEGORY_PLATFORMS):
         raise Http404('商品类型不存在。')
     groups = []
-    for platform in CATALOG_PLATFORMS:
-        plans = [product for product in products if product.platform == platform]
-        if selected in ('all', platform):
-            groups.append({'platform': platform, 'products': plans})
+    for key, label in CATEGORIES:
+        platforms = CATEGORY_PLATFORMS[key]
+        plans = [product for product in products if product.platform in platforms]
+        if selected in ('all', key):
+            groups.append({'key': key, 'label': label, 'products': plans})
     return render(request, 'catalog.html', {'groups': groups, 'selected': selected,
-                                           'platforms': CATALOG_PLATFORMS})
+                                           'categories': [{'key': key, 'label': label} for key, label in CATEGORIES]})
 
 
 @require_GET

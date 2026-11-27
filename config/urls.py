@@ -2,14 +2,18 @@ from django.urls import path
 from recharge import guest_views as views
 from recharge.views import health, ops_products
 from recharge import catalog_views as catalog
-from recharge import blog_views, ip_blocks, usdt_views, shipping_views
+from recharge import blog_views, ip_blocks, usdt_views, shipping_views, vault_views
 
 urlpatterns = [
     path('', catalog.catalog, name='home'),
     path('blog/', blog_views.index, name='blog'),
     path('blog/<uuid:pk>/', blog_views.detail, name='blog-detail'),
+    path('blog/images/<uuid:pk>', blog_views.image, name='blog-image'),
     path('admin/blog/', blog_views.manage, name='blog-admin'),
     path('admin/blog/new/', blog_views.edit, name='blog-create'),
+    path('admin/blog/images', blog_views.upload_image, name='blog-image-upload'),
+    path('admin/blog/images/<uuid:pk>/delete', blog_views.delete_image, name='blog-image-delete'),
+    path('admin/blog/images/unlink', blog_views.remove_static_reference, name='blog-image-unlink'),
     path('admin/blog/<uuid:pk>/', blog_views.edit, name='blog-edit'),
     path('redeem', views.index, name='redeem'),
     path('products', catalog.catalog, name='catalog'),
@@ -20,6 +24,20 @@ urlpatterns = [
     path('api/usdt/orders/<uuid:pk>', usdt_views.order_status),
     path('admin/ip-blocks', ip_blocks.manage),
     path('api/ops/ip-blocks', ip_blocks.entries),
+    path('admin/payment-cards', vault_views.payment_cards_page, name='payment-cards-admin'),
+    path('api/ops/payment-cards', vault_views.payment_cards),
+    path('api/ops/payment-cards/orders', vault_views.payment_card_orders),
+    path('api/ops/payment-cards/<uuid:pk>', vault_views.payment_card),
+    path('api/ops/payment-cards/<uuid:pk>/reveal', vault_views.payment_card_reveal),
+    path('api/ops/payment-cards/<uuid:pk>/status', vault_views.payment_card_status),
+    path('api/ops/payment-cards/<uuid:pk>/reserve', vault_views.payment_card_reserve),
+    path('api/ops/payment-cards/<uuid:pk>/release', vault_views.payment_card_release),
+    path('api/ops/payment-cards/<uuid:pk>/use', vault_views.payment_card_use),
+    path('admin/proxies', vault_views.proxies_page, name='proxies-admin'),
+    path('api/ops/proxies', vault_views.proxies),
+    path('api/ops/proxies/<uuid:pk>', vault_views.proxy),
+    path('api/ops/proxies/<uuid:pk>/status', vault_views.proxy_status),
+    path('api/ops/proxies/<uuid:pk>/check', vault_views.proxy_check),
     path('admin/products', catalog.manage, name='products-admin'),
     path('api/ops/products', ops_products),
     path('admin/shipments', shipping_views.manage, name='shipments-admin'),

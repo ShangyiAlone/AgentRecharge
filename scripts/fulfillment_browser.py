@@ -15,8 +15,11 @@ import json
 import os
 import re
 import shutil
+import socket
+import socketserver
 import ssl
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -135,16 +138,134 @@ def chrome_executable():
     raise ValueError('找不到本机 Chrome，请先安装 Google Chrome。')
 
 
+class _ProxyBridgeServer(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def start_auth_proxy_bridge(host, port, username, password):
+    """Give Chrome a local no-auth proxy that forwards to an authenticated upstream.
+
+    Chrome cannot take proxy credentials on the command line without opening a
+    native auth dialog, so the payment browser talks to 127.0.0.1 and the bridge
+    adds Proxy-Authorization for the real proxy.
+    """
+    auth = base64.b64encode(f'{username}:{password}'.encode()).decode()
+    upstream = (host, port)
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            try:
+                request_line = self.rfile.readline(65536)
+                if not request_line:
+                    return
+                parts = request_line.decode('latin-1').split()
+                if len(parts) < 2:
+                    return
+                method, target = parts[0], parts[1]
+                headers = []
+                while True:
+                    header = self.rfile.readline(65536)
+                    if header in (b'\r\n', b'\n', b''):
+                        break
+                    lowered = header.lower()
+                    if lowered.startswith(b'proxy-authorization:'):
+                        continue
+                    if lowered.startswith(b'proxy-connection:'):
+                        header = b'Connection:' + header.split(b':', 1)[1]
+                    headers.append(header)
+                connection = socket.create_connection(upstream, timeout=20)
+                if method.upper() == 'CONNECT':
+                    connection.sendall(
+                        f'CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n'
+                        f'Proxy-Authorization: Basic {auth}\r\n\r\n'.encode('latin-1'))
+                    head = b''
+                    while b'\r\n\r\n' not in head and len(head) < 65536:
+                        chunk = connection.recv(4096)
+                        if not chunk:
+                            break
+                        head += chunk
+                    if b' 200' not in head.split(b'\r\n', 1)[0]:
+                        self.wfile.write(b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n')
+                        connection.close()
+                        return
+                    self.wfile.write(b'HTTP/1.1 200 Connection Established\r\n\r\n')
+                    self.wfile.flush()
+                else:
+                    connection.sendall(request_line)
+                    for header in headers:
+                        connection.sendall(header)
+                    connection.sendall(f'Proxy-Authorization: Basic {auth}\r\n'.encode('latin-1'))
+                    connection.sendall(b'\r\n')
+                self._relay(connection)
+            except OSError:
+                return
+
+        def _relay(self, connection):
+            def pipe(source, destination):
+                try:
+                    while True:
+                        data = source.recv(65536)
+                        if not data:
+                            break
+                        destination.sendall(data)
+                except OSError:
+                    pass
+                finally:
+                    try:
+                        destination.shutdown(socket.SHUT_WR)
+                    except OSError:
+                        pass
+            worker = threading.Thread(target=pipe, args=(self.connection, connection), daemon=True)
+            worker.start()
+            pipe(connection, self.connection)
+            worker.join(timeout=5)
+            connection.close()
+
+    server = _ProxyBridgeServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def playwright_proxy(proxy):
+    """Temporary Playwright windows can take authenticated proxies directly."""
+    if not proxy:
+        return None
+    protocol = proxy.get('protocol') or 'http'
+    result = {'server': f'{protocol}://{proxy["host"]}:{proxy["port"]}'}
+    if proxy.get('username'):
+        result['username'] = proxy['username']
+        result['password'] = proxy.get('password') or ''
+    return result
+
+
 class NativeChrome:
     """Own a normal Chrome process in our private profile, never the daily profile."""
     def __init__(self, profile):
         self.profile = profile
         self.process = None
+        self.bridge = None
 
-    def start(self, debugging=False):
+    def start(self, debugging=False, proxy=None):
         prepare_payment_profile(self.profile)
         args = [chrome_executable(), f'--user-data-dir={self.profile}',
                 '--no-first-run', '--no-default-browser-check', '--new-window']
+        if proxy:
+            protocol = proxy.get('protocol') or 'http'
+            host, port = proxy['host'], int(proxy['port'])
+            username, password = proxy.get('username') or '', proxy.get('password') or ''
+            if protocol in ('http', 'https'):
+                if username:
+                    self.bridge = start_auth_proxy_bridge(host, port, username, password)
+                    args.append(f'--proxy-server=http://127.0.0.1:{self.bridge.server_address[1]}')
+                else:
+                    args.append(f'--proxy-server={protocol}://{host}:{port}')
+            elif protocol == 'socks5':
+                if username:
+                    raise ValueError('常驻付款浏览器不支持带账号密码的 SOCKS5 代理，请改用 HTTP 代理。')
+                args.append(f'--proxy-server=socks5://{host}:{port}')
+            else:
+                raise ValueError('代理协议无效。')
         if debugging:
             (self.profile / 'DevToolsActivePort').unlink(missing_ok=True)
             args += ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0']
@@ -176,6 +297,10 @@ class NativeChrome:
             except subprocess.TimeoutExpired:
                 self.process.kill()
                 self.process.wait(timeout=5)
+        if self.bridge is not None:
+            self.bridge.shutdown()
+            self.bridge.server_close()
+            self.bridge = None
 
 
 class PaymentContext:
@@ -324,6 +449,8 @@ class PaymentContext:
 class PaymentBrowser:
     """One local Chrome kept open across orders; order data is cleaned between
     orders and never shared by concurrent orders."""
+    _payment_browser = True
+
     def __init__(self, chromium, profile):
         self.chromium, self.profile = chromium, profile
         self.active = None
@@ -331,6 +458,7 @@ class PaymentBrowser:
         self.failed = False
         self.native = None
         self.connection = None
+        self.proxy_signature = None
 
     def _shutdown(self):
         try:
@@ -352,24 +480,38 @@ class PaymentBrowser:
             return False
         return True
 
-    def new_context(self, **_):
+    def new_context(self, proxy=None, **_):
         if self.failed:
             raise ValueError('付款浏览器清理失败，请退出助手后重试。')
+        signature = json.dumps({key: (proxy or {}).get(key) for key in
+                                ('id', 'protocol', 'host', 'port', 'username')}, sort_keys=True)
+        if self.active is not None and self.proxy_signature != signature:
+            # Proxy is fixed when Chrome starts, so switching orders must restart it.
+            self.active.close()
+            self.active = None
+            self._shutdown()
+            self.session = None
+            self.native = None
+            self.connection = None
         if self.active is not None:
             if self.active.closed:
                 self.active = None  # The user closed the window; relaunch below.
             else:
                 raise ValueError('付款浏览器一次只能处理一个订单。')
-        if self._reusable():
+        if self._reusable() and self.proxy_signature == signature:
             self.active = self.session
             self.active.clear_order_data()
             return self.active
         self.native = NativeChrome(self.profile)
         try:
-            self.native.start(debugging=True)
+            if proxy:
+                self.native.start(debugging=True, proxy=proxy)
+            else:
+                self.native.start(debugging=True)
             self.connection = self.chromium.connect_over_cdp(self.native.endpoint(), timeout=20000)
             context = self.connection.contexts[0]
             self.active = self.session = PaymentContext(context, shutdown=self._shutdown)
+            self.proxy_signature = signature
             self.active.clear_order_data()
         except Exception:
             self.failed = True
@@ -798,7 +940,10 @@ def open_order(browser, job, *, session_only=False, diagnose_session=False):
     context = None
     stage = '启动或清理专用浏览器'
     try:
-        context = browser.new_context(accept_downloads=False)
+        if getattr(browser, '_payment_browser', False) is True:
+            context = browser.new_context(accept_downloads=False, proxy=job.get('proxy'))
+        else:
+            context = browser.new_context(accept_downloads=False, proxy=playwright_proxy(job.get('proxy')))
         start_recording = getattr(context, 'start_recording', None)
         if callable(start_recording):
             start_recording(str(job.get('order_id') or ''))

@@ -1,0 +1,37 @@
+{% extends 'store_base.html' %}
+{% load static %}
+{% block title %}代理管理 · AgentRecharge{% endblock %}
+{% block title_attributes %}data-i18n="代理管理"{% endblock %}
+{% block metadata %}<meta name="robots" content="noindex,nofollow,noarchive">{% endblock %}
+{% block body_attributes %}class="store-page store-admin"{% endblock %}
+{% block navigation %}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'admin.css' %}">{% endblock %}
+{% block scripts %}<script src="{% static 'proxies-admin.js' %}" defer></script>{% endblock %}
+{% block content %}
+<div class="admin-shell has-sidebar">
+  {% include 'admin_nav.html' with admin_section='proxies' %}
+  <section class="admin-content">
+    <div class="store-admin-heading">
+      <h1 data-i18n="代理管理">代理管理</h1>
+      <div><button class="button secondary" id="proxy-refresh" data-i18n="刷新">刷新</button>
+      <button class="button" id="proxy-add">＋ 添加代理</button></div>
+    </div>
+    <p class="muted">订单开始时按会话国家自动租用一条空闲代理；同一代理同时只服务一个订单。代理账号加密保存，列表中不回显密码。</p>
+    <div class="metrics" id="proxy-stats"></div>
+    <p id="proxy-status" role="status"></p>
+    <a id="proxy-login" href="/admin" hidden data-i18n="管理员登录">管理员登录</a>
+    <div class="table-panel space-top" id="proxy-table" hidden><div class="table-wrap">
+      <table><thead><tr>
+        <th>代理</th><th>出口</th><th>国家 / 城市</th><th>状态</th><th>占用</th><th>最近检测</th><th>操作</th>
+      </tr></thead><tbody id="proxy-rows"></tbody></table>
+    </div></div>
+    <p id="proxy-empty" hidden>暂无代理。</p>
+
+    <dialog id="proxy-modal"><div class="modal-body">
+      <div class="modal-heading"><div><h2 id="proxy-modal-title">添加代理</h2><p id="proxy-modal-sub" class="muted"></p></div>
+        <button type="button" class="icon-button" data-close-proxy aria-label="关闭">×</button></div>
+      <div id="proxy-modal-content"></div>
+    </div></dialog>
+  </section>
+</div>
+{% endblock %}

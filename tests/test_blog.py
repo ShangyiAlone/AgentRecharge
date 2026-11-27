@@ -91,3 +91,33 @@ class BlogTests(TestCase):
         self.assertRedirects(self.client.post(edit, {**data, 'action': 'unpublish'}), reverse('blog-admin'))
         self.assertNotContains(public.get(index), data['title'])
         self.assertEqual(public.get(detail).status_code, 404)
+
+    def test_operator_can_upload_attach_and_delete_a_post_image(self):
+        import base64
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        operator = get_user_model().objects.create_user('blog-image-author', is_staff=True)
+        self.client.force_login(operator)
+        session = self.client.session
+        session['operator_mfa_at'] = time.time()
+        session.save()
+        png = base64.b64decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=')
+        upload = self.client.post(reverse('blog-image-upload'), {
+            'image': SimpleUploadedFile('demo.png', png, content_type='image/png')})
+        self.assertEqual(upload.status_code, 200)
+        payload = upload.json()
+        self.assertTrue(payload['url'].startswith('/blog/images/'))
+        url = reverse('blog-create')
+        body = f"图片：![demo]({payload['url']})"
+        self.assertRedirects(self.client.post(url, {
+            'title': '带图片的文章', 'summary': '', 'body': body, 'action': 'publish'}),
+            reverse('blog-admin'))
+        post = BlogPost.objects.get(title='带图片的文章')
+        self.assertEqual(post.images.count(), 1)
+        self.assertContains(Client().get(reverse('blog-detail', args=[post.pk])), payload['url'])
+        removed = self.client.post(reverse('blog-image-delete', args=[payload['id']]))
+        self.assertEqual(removed.status_code, 200)
+        self.assertEqual(post.images.count(), 0)
+        post.refresh_from_db()
+        self.assertNotIn(payload['url'], post.body)

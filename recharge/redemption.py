@@ -14,6 +14,7 @@ from django.db.models import F
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from . import card_vault, proxy_pool
 from .models import BrowserAgent, BrowserLaunch, BrowserPairing, DailyExposure, RedeemCard, RedemptionOrder
 from .security import Problem, cents_field, decrypt, digest, encrypt, text_field
 from .services import audit, request_uuid
@@ -163,6 +164,7 @@ def order_json(order, operator=False):
               'created_at': order.created_at.isoformat(), 'note': order.note}
     if operator:
         accounted = order.status == 'succeeded' and bool(order.cost_cents) and len(order.payment_reference or '') >= 6
+        card = getattr(order, 'payment_card', None)
         result.update(face_cents=order.card.face_cents, version=order.version,
                       login_mode=order.login_mode, plan_type=order.plan_type,
                       session_regions=order.session_regions,
@@ -172,6 +174,11 @@ def order_json(order, operator=False):
                       assigned_to=order.assigned_to.username if order.assigned_to else None,
                       cost_cents=order.cost_cents, payment_reference=order.payment_reference,
                       refund_reference=order.refund_reference,
+                      proxy={'id': str(order.proxy_id), 'label': order.proxy.label, 'country': order.proxy.country,
+                             'host': order.proxy.host, 'protocol': order.proxy.protocol}
+                      if order.proxy_id else None,
+                      proxy_assigned_at=order.proxy_assigned_at.isoformat() if order.proxy_assigned_at else None,
+                      payment_card=card_vault.card_json(card) if card else None,
                       profit_cents=order.card.face_cents - order.cost_cents if accounted else None)
     return result
 
@@ -263,6 +270,12 @@ def change_order(actor, pk, data):
         order.payment_reference = text_field(data, 'reference', 6)
         order.status = 'succeeded'
         order.session_encrypted = ''
+        card = getattr(order, 'payment_card', None)
+        if card is not None and card.status == 'reserved':
+            card_vault.mark_used(actor, card.pk, {
+                'confirmed': True, 'charged_cents': order.cost_cents,
+                'reference': order.payment_reference})
+        proxy_pool.release_proxy(order, outcome='ok')
     elif action == 'set_cost' and before == 'succeeded':
         order.cost_cents = cents_field(data, 'cost_cents', maximum=settings.MAX_ORDER_CENTS * 2)
         if len(order.payment_reference or '') < 6:
@@ -271,11 +284,19 @@ def change_order(actor, pk, data):
         order.status, order.assigned_to = 'closed', actor
         order.session_encrypted = ''
         order.browser_status = 'closed'
+        card = getattr(order, 'payment_card', None)
+        if card is not None and card.status == 'reserved':
+            card_vault.release_card(actor, card.pk, {'confirmed': True})
+        proxy_pool.release_proxy(order, outcome='cancelled')
     elif action == 'refund' and before in ('queued', 'processing'):
         order.status = 'refund_pending'
         order.assigned_to = actor
         order.note = text_field(data, 'note', 3, 240)
         order.session_encrypted = ''
+        card = getattr(order, 'payment_card', None)
+        if card is not None and card.status == 'reserved':
+            card_vault.release_card(actor, card.pk, {'confirmed': True})
+        proxy_pool.release_proxy(order, outcome='cancelled')
     elif action == 'confirm_refund' and before == 'refund_pending':
         order.refund_reference = text_field(data, 'reference', 6)
         order.status = 'refunded'
@@ -346,6 +367,14 @@ def launch_order(actor, pk, data):
         raise Problem('浏览器助手未连接。请先在管理员电脑运行 scripts/fulfillment_browser.py。', 409)
     if BrowserLaunch.objects.filter(order=order, status__in=['pending', 'claimed'], expires_at__gt=timezone.now()).exists():
         raise Problem('此订单正在打开，请勿重复操作。', 409)
+    if data.get('direct') is not True:
+        proxy_pool.assign_proxy(actor, order, data.get('proxy_id'))
+    if data.get('card_id'):
+        try:
+            card_id = uuid.UUID(str(data.get('card_id')))
+        except (ValueError, TypeError):
+            raise Problem('支付卡标识不正确。') from None
+        card_vault.reserve_card(actor, card_id, {'order_id': str(order.pk)})
     launch = BrowserLaunch.objects.create(order=order, operator=actor, request_key=request_uuid(data),
                                           expires_at=timezone.now() + timedelta(seconds=60))
     order.status, order.assigned_to = 'processing', actor
@@ -449,7 +478,8 @@ def claim_launch(agent, agent_id):
     audit(user, 'browser.session_handoff', order, launch=str(job.pk))
     return {'id': str(job.pk), 'order_id': str(order.pk), 'email': bundle['email'],
             'account_id': bundle['account_id'], 'sessionToken': bundle.get('sessionToken', ''),
-            'accessToken': bundle['accessToken'], 'expires': order.credential_expires_at.isoformat()}
+            'accessToken': bundle['accessToken'], 'expires': order.credential_expires_at.isoformat(),
+            'proxy': proxy_pool.proxy_job(order.proxy)}
 
 
 @transaction.atomic
@@ -469,5 +499,7 @@ def report_launch(agent, data):
     order.browser_status = status
     if status == 'opened':
         order.browser_verified_at = timezone.now()
+    elif status in ('failed', 'closed'):
+        proxy_pool.release_proxy(order, outcome=status)
     order.save(update_fields=['browser_status', 'browser_verified_at'])
     audit(user, 'browser.' + status, order, launch=str(job.pk))

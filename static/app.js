@@ -163,7 +163,9 @@ function renderOrder(){
  const cityRow=metaText(['region','area'])||(geo?.geo?.city?`${geo.geo.city} (${derived})`:'');
  const accountRows=[[t('邮箱'),o.email],[t('Session 套餐'),o.plan_type],
   [t('账单IP'),ipRow],[t('账单国家'),countryRow||t('未提供')],[t('账单城市'),cityRow||t('未提供')],[t('面值'),money(o.face_cents)],
-  [t('接手管理员'),o.assigned_to||t('尚未接手')],[t('提交时间'),date(o.created_at)]];
+  [t('代理出口'),o.proxy?`${o.proxy.label} (${o.proxy.country||'—'}) · ${o.proxy.protocol}://${o.proxy.host}`:t('未使用代理')],
+   [t('支付卡'),o.payment_card?`${o.payment_card.brand.toUpperCase()} ···· ${o.payment_card.last4}`:t('未选择')],
+   [t('接手管理员'),o.assigned_to||t('尚未接手')],[t('提交时间'),date(o.created_at)]];
  if(canWork)accountRows.push([t('登录资料可用至'),date(o.credential_expires_at)]);
  const geoRetry=geo?.error?html`<button class="text-button" data-action="retry-geo">${t('重新查询账单 IP 归属地')}</button>`:'';
  const browserTools=canWork?html`<h2>专用浏览器</h2>
@@ -171,12 +173,18 @@ function renderOrder(){
  <button class="button full" data-action="launch" ${!o.credential_available||!canEdit?'disabled':''}>创建支付单并打开支付页 →</button>
  <p class="muted">${o.identity_verified?t('✓ 助手报告：已在线核对账户身份。'):o.browser_status==='pending'?t('正在等待助手接收任务，请稍后刷新。'):t('尚未通过助手在线核对身份。')} 支付前仍需核对页面上的邮箱、方案及金额。</p>
  <button class="text-button" data-action="assistant-help">如何连接管理员浏览器助手？</button>${addressPanel(o.id)}`:'';
+ const cardPanel=o.payment_card?html`<h2 class="space-top">支付卡</h2>
+ ${details([[t('卡片'),`${o.payment_card.brand.toUpperCase()} ···· ${o.payment_card.last4}`],[t('账单国'),o.payment_card.billing_country||'—'],[t('状态'),o.payment_card.used_at?t('已使用'):t('已预留')],[t('使用时间'),o.payment_card.used_at?date(o.payment_card.used_at):t('未使用')]])}
+ ${o.payment_card.status==='reserved'&&canEdit?html`<button class="button secondary full" data-action="release-card">解除支付卡</button>`:''}
+ <p class="muted">一张卡只能用于一个订单；登记支付成功后会自动记录使用时间并擦除完整卡号。</p>`:html`<h2 class="space-top">支付卡</h2>
+ <button class="button secondary full" data-action="bind-card" ${canWork&&canEdit?'':'disabled'}>选择支付卡</button>
+ <p class="muted">可跳过；如使用卡池中的卡，请先绑定，登记支付成功时会自动标记为已使用。</p>`;
  const financials=o.status==='succeeded'?html`${details([[t('实际人民币成本'),o.cost_cents?money(o.cost_cents):t('待补录')],
   [t('支付流水'),o.payment_reference||t('待补录')],[t('订单利润'),o.profit_cents==null?t('待补录'):money(o.profit_cents)]])}
  <button class="button secondary" data-action="transition" data-op="set_cost" ${canEdit?'':'disabled'}>编辑订单成本</button>`:'';
  $('#app').innerHTML=html`<button class="text-button detail-back" data-action="back-orders">← 返回订单列表</button>
  <div class="admin-heading"><div><h1>${esc(o.plan)}</h1><p class="muted mono">${esc(o.id)}</p></div>${badge(o.status)}</div>
- <div class="order-layout"><section class="panel"><h2>充值账户</h2>${details(accountRows)}${geoRetry}${browserTools}</section>
+ <div class="order-layout"><section class="panel"><h2>充值账户</h2>${details(accountRows)}${geoRetry}${browserTools}${cardPanel}</section>
  <section class="panel"><h2>处理订单</h2>
  ${o.status==='queued'&&canEdit?html('<button class="button full" data-action="transition" data-op="start">接手并开始处理</button>'):''}
  ${o.status==='processing'&&canEdit?html('<button class="button full" data-action="transition" data-op="complete">登记支付成功</button>'):''}
@@ -241,6 +249,23 @@ async function action(el){const a=el.dataset.action;
  if(a==='revoke'){modal(t('作废未使用卡密'),t('作废后无法兑换。已兑换卡密只能从订单处理退款。'),html`<form id="revoke-form" data-id="${el.dataset.id}"><label class="checkbox"><input type="checkbox" required><span>确认作废该卡密。</span></label><div data-error></div><button class="button full danger" type="submit">确认作废</button></form>`);return;}
  if(a==='assistant-help'){modal(t('连接管理员浏览器助手'),t('在本机项目目录运行；需要安装 Chrome。'),html`<p class="muted">首次使用安装浏览器依赖：</p><pre>uv pip install --python .venv/bin/python --require-hashes -r requirements-browser.txt</pre><h3>配对新助手</h3><p class="muted">助手启动后会显示 6 位配对码并在下方等待确认，核对两端一致后点击确认。凭据只保存在助手本机，之后启动无需输入密码或动态验证码。</p><div id="pair-box">${loading()}</div><h3>付款专用浏览器</h3><p class="muted">先关闭旧的助手和付款窗口。首次配置直接打开普通独立 Chrome（不连接自动化助手），在新窗口里手动登录 Google、设置付款方式，然后关闭整个窗口。无需把账号、密码或银行卡写入配置文件。如开启同步，仅启用所需付款资料，不同步订单历史和标签页。</p><pre>.venv/bin/python scripts/fulfillment_browser.py --setup-payment-browser</pre><p class="muted">日常启动（一次处理一单）：</p><pre>.venv/bin/python scripts/fulfillment_browser.py --server https://ai.ringguard.app --browser-mode payment</pre><p class="muted">付款模式启动同一份 Chrome 资料，通过本机随机端口连接，复用 Google/付款设置。订单网站会话在启动、结束和退出时清理；本单登记后付款窗口保持打开，下一单直接在同一窗口打开。Google 登录和自动填卡是否可用，以实际浏览器为准。</p><h3>临时浏览器</h3><p class="muted">每单独立临时窗口，不保留 Google/付款资料：</p><pre>.venv/bin/python scripts/fulfillment_browser.py --server https://ai.ringguard.app</pre>`);clearInterval(pairTimer);loadPairings();pairTimer=setInterval(loadPairings,4000);return;}
  if(a==='pair-approve'){await api('ops/browser/pair/approve',{pair_id:el.dataset.id});notify(t('已确认配对。请回到助手终端查看连接结果。'));loadPairings();return;}
+ if(a==='bind-card'){
+  const {items}=await api('ops/payment-cards?status=available');
+  const country=(state.detail.session_regions||{}).country||'';
+  const usable=items.filter(card=>!country||card.billing_country===country);
+  modal(t('选择支付卡'),t('只显示可用且账单国与会话国一致的卡。'),usable.length?html`<form id="bind-card-form">
+   <label class="field"><span>支付卡</span><select name="card_id" required><option value="">选择支付卡</option>
+   ${usable.map(card=>html`<option value="${esc(card.id)}">${esc(card.label)} · ${esc(card.brand.toUpperCase())} ···· ${esc(card.last4)} · ${esc(card.billing_country||'—')}</option>`).join('')}</select></label>
+   <p class="muted">绑定后这张卡会为本单保留，其他订单不能再用；登记支付成功后自动标记为已使用。</p>
+   <div data-error></div><button class="button full" type="submit">绑定支付卡</button></form>`:html`<p class="notice">没有可用的支付卡。请先在支付卡池添加，或确认账单国与会话国一致。</p>`);
+  return;
+ }
+ if(a==='release-card'){
+  modal(t('解除支付卡'),t('只有确认没有扣款时才解除。'),html`<form id="release-card-form" data-id="${esc(state.detail.payment_card.id)}">
+   <label class="checkbox"><input name="confirmed" type="checkbox" required><span>确认这张卡没有扣款，可以释放。</span></label>
+   <div data-error></div><button class="button full danger" type="submit">解除绑定</button></form>`);
+  return;
+ }
  if(a==='launch'){await api(html`ops/orders/${state.detail.id}/launch`,{version:state.detail.version,request_key:crypto.randomUUID()});notify(t('任务已交给本机助手。请核对打开窗口中的账户后手动付款。'));await loadOrder(state.detail.id);return;}
  if(a==='transition'){
   const op=el.dataset.op;
@@ -265,6 +290,8 @@ async function submit(form){const d=Object.fromEntries(new FormData(form));if(d.
  if(form.id==='admin-login'){const r=await api('admin/login',d);state.operator=r.operator;await loadAdmin();}
  if(form.id==='generate-form'){form.dataset.key||=crypto.randomUUID();const r=await api('ops/cards/generate',{product_id:d.product_id,sale_cents:Number(form.elements.product_id.selectedOptions[0]?.dataset.price),valid_days:Number(I18N.digits(d.days)),request_key:form.dataset.key});visibleCode=true;modal(t('卡密已生成'),t('完整卡密仅显示这一次，请立即保存并私密交付。'),html`${details([[t('充值方案'),r.card.plan],[t('面值'),money(r.card.face_cents)],[t('到期时间'),date(r.card.expires_at)]])}<div id="code-output" class="code-output">${esc(r.code)}</div><button class="button full" data-action="copy">复制完整卡密</button><label class="checkbox"><input id="code-saved" type="checkbox"><span>我已安全保存，了解关闭后无法找回原卡密。</span></label><button class="button secondary full" data-action="close">保存完成，关闭</button>`);await loadAdmin();}
  if(form.id==='revoke-form'){await api('ops/cards/'+form.dataset.id+'/revoke',{});closeModal();await loadAdmin();}
+ if(form.id==='bind-card-form'){await api('ops/payment-cards/'+d.card_id+'/reserve',{order_id:state.detail.id});closeModal();await loadOrder(state.detail.id);}
+ if(form.id==='release-card-form'){await api('ops/payment-cards/'+form.dataset.id+'/release',{confirmed:d.confirmed==='on'});closeModal();await loadOrder(state.detail.id);}
  if(form.id==='transition-form'){
   const {id,op,version}=form.dataset;
   const result=await api(`ops/orders/${id}/transition`,{action:op,version:Number(version),confirmed:d.confirmed==='on',cost_cents:d.cost?amount(d.cost):undefined,reference:d.reference,note:d.note});

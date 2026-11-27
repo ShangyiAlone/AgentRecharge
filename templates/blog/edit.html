@@ -1,13 +1,15 @@
 {% extends 'blog/admin_base.html' %}
+{% load static %}
 {% block title %}{% if post %}编辑文章{% else %}写文章{% endif %} · AgentRecharge{% endblock %}
+{% block scripts %}<script src="{% static 'blog-editor.js' %}" defer></script>{% endblock %}
 {% block blog_admin %}
 <div class="store-admin-heading">
   <h1>{% if post %}编辑文章{% else %}写文章{% endif %}</h1>
   <a href="{% url 'blog-admin' %}">返回文章列表</a>
 </div>
-<form method="post" class="blog-editor panel">
+<form method="post" class="blog-editor panel" id="post-form">
   {% csrf_token %}
-  <p class="muted">正文支持 Markdown 标题、列表、链接和图片；直接填写文字也可以。</p>
+  <p class="muted">正文支持 Markdown 标题、列表、链接和图片；也可以直接上传图片，自动插入正文。</p>
   {{ form.non_field_errors }}
   {% for field in form %}
     <div class="field">
@@ -26,4 +28,30 @@
     {% endif %}
   </div>
 </form>
+
+<section class="panel space-top" id="image-manager"
+         data-post-id="{{ post.pk|default:'' }}"
+         data-upload-url="{% url 'blog-image-upload' %}"
+         data-unlink-url="{% url 'blog-image-unlink' %}"
+         data-delete-template="{% url 'blog-image-delete' '00000000-0000-0000-0000-000000000000' %}">
+  <h2>文章图片</h2>
+  <p class="muted">上传后会插入到正文光标处。图片保存在数据库中，删除后同时从正文移除；旧版 <code>/static/blog/</code> 图片是程序文件，生产环境只读，只能从正文移除引用。</p>
+  <div class="blog-editor-actions">
+    <input type="file" id="image-input" accept="image/png,image/jpeg,image/gif,image/webp" multiple>
+    <button class="button secondary" type="button" id="image-upload">上传并插入正文</button>
+    <span id="image-status" role="status" class="muted"></span>
+  </div>
+  <div class="blog-image-grid" id="image-grid">
+    {% for image in images %}
+      <figure class="blog-image-item" data-id="{{ image.pk }}" data-url="{% url 'blog-image' image.pk %}">
+        <img src="{% url 'blog-image' image.pk %}" alt="{{ image.filename }}" loading="lazy">
+        <figcaption>{{ image.filename }} · {{ image.size }} B</figcaption>
+        <button class="button small danger" type="button" data-delete-image>删除图片</button>
+      </figure>
+    {% endfor %}
+  </div>
+  <h3>正文中的旧版静态图片</h3>
+  <div class="blog-image-grid" id="static-grid"></div>
+  <p class="muted" id="static-empty">正文里没有旧版静态图片。</p>
+</section>
 {% endblock %}

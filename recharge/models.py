@@ -182,6 +182,9 @@ class RedemptionOrder(models.Model):
     version = models.PositiveIntegerField(default=0)
     browser_status = models.CharField(max_length=20, blank=True)
     browser_verified_at = models.DateTimeField(null=True, blank=True)
+    proxy = models.ForeignKey('ProxyEndpoint', null=True, blank=True, on_delete=models.PROTECT,
+                              related_name='orders')
+    proxy_assigned_at = models.DateTimeField(null=True, blank=True)
     cost_cents = models.PositiveIntegerField(null=True, blank=True)
     payment_reference = models.CharField(max_length=120, null=True, blank=True, unique=True)
     refund_reference = models.CharField(max_length=120, null=True, blank=True, unique=True)
@@ -262,6 +265,121 @@ class USDTCheckout(models.Model):
         ]
 
 
+class PaymentCard(models.Model):
+    """一次性支付卡。卡号/CVV 加密保存，标记使用后立即擦除，只保留尾号与使用记录。
+
+    一张卡只能绑定一个订单，因为发卡行会把已用卡保留在客户账单中；补录使用时间
+    是为了日后对账，确认哪张卡在什么时间出现在哪个账户的账单里。
+    """
+    class State(models.TextChoices):
+        AVAILABLE = 'available', '可用'
+        RESERVED = 'reserved', '已预留'
+        USED = 'used', '已使用'
+        DISABLED = 'disabled', '已停用'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    label = models.CharField(max_length=60)
+    brand = models.CharField(max_length=16, default='other')
+    number_encrypted = models.TextField(blank=True, default='')
+    last4 = models.CharField(max_length=4)
+    fingerprint = models.CharField(max_length=64, unique=True)
+    exp_month = models.PositiveSmallIntegerField()
+    exp_year = models.PositiveSmallIntegerField()
+    cvv_encrypted = models.TextField(blank=True, default='')
+    holder_encrypted = models.TextField(blank=True, default='')
+    billing_country = models.CharField(max_length=2, default='')
+    billing_encrypted = models.TextField(blank=True, default='')
+    currency = models.CharField(max_length=3, default='PHP')
+    balance_cents = models.PositiveBigIntegerField(null=True, blank=True)
+    status = models.CharField(max_length=12, choices=State.choices, default=State.AVAILABLE)
+    order = models.OneToOneField(RedemptionOrder, null=True, blank=True, on_delete=models.PROTECT,
+                                 related_name='payment_card')
+    reserved_at = models.DateTimeField(null=True, blank=True)
+    used_at = models.DateTimeField(null=True, blank=True)
+    used_account_masked = models.CharField(max_length=120, blank=True, default='')
+    charged_cents = models.PositiveIntegerField(null=True, blank=True)
+    charge_reference = models.CharField(max_length=120, blank=True, default='')
+    secrets_wiped_at = models.DateTimeField(null=True, blank=True)
+    note = models.CharField(max_length=240, blank=True, default='')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['status', '-created_at']), models.Index(fields=['billing_country', 'status'])]
+        constraints = [
+            models.CheckConstraint(condition=Q(status__in=['available', 'reserved', 'used', 'disabled']),
+                                   name='payment_card_valid_state'),
+            models.CheckConstraint(
+                condition=(Q(status='available', order__isnull=True, used_at__isnull=True)
+                           | Q(status='reserved', order__isnull=False, used_at__isnull=True)
+                           | Q(status='used', order__isnull=False, used_at__isnull=False)
+                           | Q(status='disabled', order__isnull=True, used_at__isnull=True)),
+                name='payment_card_state_consistent'),
+            models.CheckConstraint(condition=Q(exp_month__gte=1, exp_month__lte=12), name='payment_card_valid_month'),
+        ]
+
+    @property
+    def has_number(self):
+        return bool(self.number_encrypted)
+
+    @property
+    def has_cvv(self):
+        return bool(self.cvv_encrypted)
+
+
+class ProxyEndpoint(models.Model):
+    """按国家/城市维护的出口代理。订单会租用一条代理，同一时间只给一单使用。"""
+    PROTOCOLS = [('http', 'HTTP'), ('https', 'HTTPS'), ('socks5', 'SOCKS5')]
+    STATES = [('active', '可用'), ('paused', '已暂停')]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    label = models.CharField(max_length=60)
+    protocol = models.CharField(max_length=8, choices=PROTOCOLS, default='http')
+    host = models.CharField(max_length=120)
+    port = models.PositiveIntegerField()
+    username_encrypted = models.TextField(blank=True, default='')
+    password_encrypted = models.TextField(blank=True, default='')
+    country = models.CharField(max_length=2, blank=True, default='')
+    city = models.CharField(max_length=60, blank=True, default='')
+    provider = models.CharField(max_length=60, blank=True, default='')
+    status = models.CharField(max_length=8, choices=STATES, default='active')
+    max_concurrency = models.PositiveSmallIntegerField(default=1)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    last_checked_at = models.DateTimeField(null=True, blank=True)
+    last_check_ok = models.BooleanField(null=True, blank=True)
+    last_check_message = models.CharField(max_length=120, blank=True, default='')
+    latency_ms = models.PositiveIntegerField(null=True, blank=True)
+    note = models.CharField(max_length=240, blank=True, default='')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['status', 'country'])]
+        constraints = [
+            models.CheckConstraint(condition=Q(port__gte=1, port__lte=65535), name='proxy_valid_port'),
+            models.CheckConstraint(condition=Q(max_concurrency__gte=1, max_concurrency__lte=10),
+                                   name='proxy_valid_concurrency'),
+            models.CheckConstraint(condition=Q(status__in=['active', 'paused']), name='proxy_valid_state'),
+        ]
+
+
+class ProxyLease(models.Model):
+    """一条代理的租用记录：订单开始履约时占用，结束或失败时释放。"""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    proxy = models.ForeignKey(ProxyEndpoint, on_delete=models.PROTECT, related_name='leases')
+    order = models.ForeignKey(RedemptionOrder, on_delete=models.PROTECT, related_name='proxy_leases')
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    assigned_at = models.DateTimeField(auto_now_add=True)
+    released_at = models.DateTimeField(null=True, blank=True)
+    outcome = models.CharField(max_length=12, blank=True, default='active')
+    error = models.CharField(max_length=240, blank=True, default='')
+
+    class Meta:
+        indexes = [models.Index(fields=['proxy', 'released_at']), models.Index(fields=['order', 'released_at'])]
+
+
 class BrowserLaunch(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     order = models.ForeignKey(RedemptionOrder, on_delete=models.PROTECT)
@@ -271,3 +389,18 @@ class BrowserLaunch(models.Model):
     status = models.CharField(max_length=12, default='pending')
     expires_at = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)
+
+class BlogImage(models.Model):
+    """博客配图存放在数据库，避免生产容器只读文件系统导致上传丢失。"""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    post = models.ForeignKey(BlogPost, null=True, blank=True, on_delete=models.CASCADE, related_name='images')
+    filename = models.CharField(max_length=120)
+    content_type = models.CharField(max_length=40)
+    size = models.PositiveIntegerField()
+    sha256 = models.CharField(max_length=64, db_index=True)
+    data = models.BinaryField()
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['post', '-created_at'])]

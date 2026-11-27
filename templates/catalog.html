@@ -5,20 +5,20 @@
 {% block content %}
 <section class="store-intro">
   <p class="store-kicker">AgentRecharge / STORE</p>
-  <h1>AI 服务与 eSIM 数码配件</h1>
+  <h1>AI 服务与网络设备</h1>
   <p>选择商品，了解服务与配件。线上支付使用 USDT。</p>
 </section>
 <div class="store-layout">
   <aside class="store-categories" aria-label="商品分类">
     <p class="section-label">商品分类</p>
     <a class="{% if selected == 'all' %}category-current{% else %}category-link{% endif %}" href="/products" {% if selected == 'all' %}aria-current="page"{% endif %} data-i18n="全部商品">全部商品</a>
-    {% for platform in platforms %}<a class="{% if selected == platform %}category-current{% else %}category-link{% endif %}" href="/products?type={{ platform|urlencode }}" {% if selected == platform %}aria-current="page"{% endif %}>{{ platform }}</a>{% endfor %}
+    {% for category in categories %}<a class="{% if selected == category.key %}category-current{% else %}category-link{% endif %}" href="/products?type={{ category.key|urlencode }}" {% if selected == category.key %}aria-current="page"{% endif %}>{{ category.label }}</a>{% endfor %}
     <a class="store-redeem-link" href="{% url 'redeem' %}" data-i18n="已有卡密，前往兑换 →">已有卡密，前往兑换 →</a>
   </aside>
   <div class="store-results">
     {% for group in groups %}
     <section class="store-group" aria-labelledby="category-{{ forloop.counter }}">
-    <div class="store-section-heading"><h2 id="category-{{ forloop.counter }}">{{ group.platform }}</h2>{% if group.products %}<span data-i18n="联系客服">联系客服</span>{% endif %}</div>
+    <div class="store-section-heading"><h2 id="category-{{ forloop.counter }}">{{ group.label }}</h2>{% if group.products %}<span data-i18n="联系客服">联系客服</span>{% endif %}</div>
     <div class="product-grid">
       {% for product in group.products %}
       <article class="product-card">
