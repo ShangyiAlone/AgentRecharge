@@ -1,0 +1,28 @@
+{% extends 'store_base.html' %}
+{% load static %}
+{% block title %}开通代理账号 · AgentRecharge{% endblock %}
+{% block metadata %}<meta name="robots" content="noindex,nofollow,noarchive">{% endblock %}
+{% block body_attributes %}class="store-page store-admin"{% endblock %}
+{% block navigation %}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'admin.css' %}">{% endblock %}
+{% block scripts %}<script src="{% static 'agent-join.js' %}" defer></script>{% endblock %}
+{% block content %}
+<div class="login-panel" id="join-panel" data-token="{{ token }}">
+  <h1>开通代理账号</h1>
+  {% if valid %}
+    <p class="muted">设置你的登录账号和密码。开通后可以录入自己的支付卡、生成卡密并查看客户充值记录。</p>
+    <form id="join-form">
+      {% csrf_token %}
+      <label class="field"><span>用户名</span><input name="username" autocomplete="username" required minlength="3" maxlength="32" placeholder="英文、数字、下划线、点或短横线"></label>
+      <label class="field"><span>密码</span><input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="128" placeholder="至少 12 位"></label>
+      <label class="field"><span>代理名称</span><input name="name" required maxlength="60" placeholder="例如 马尼拉张先生"></label>
+      <label class="field"><span>联系方式（选填）</span><input name="contact" maxlength="120" placeholder="Telegram / 微信 / 邮箱"></label>
+      <p id="join-error" class="notice error" role="alert" hidden></p>
+      <button class="button full" type="submit">开通并登录</button>
+    </form>
+  {% else %}
+    <p class="notice error">邀请码无效、已使用或已过期。请联系管理员重新生成。</p>
+    <a class="button secondary" href="{% url 'agent-portal' %}">前往代理登录</a>
+  {% endif %}
+</div>
+{% endblock %}

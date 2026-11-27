@@ -15,7 +15,7 @@ from django.test import Client, SimpleTestCase, TestCase, TransactionTestCase, o
 from django.utils import timezone
 
 from recharge import redemption as svc
-from recharge.address_source import API_URL, fetch_ohio_address
+from recharge.address_source import API_URL, fetch_oregon_address
 from recharge.geoip import lookup_ip
 from recharge.models import AuditEvent, BrowserAgent, BrowserPairing, Product, RedeemCard, RedemptionOrder
 from recharge.security import Problem, decrypt, digest, encrypt, totp_code
@@ -188,7 +188,7 @@ class GuestTests(TestCase):
         self.assertEqual(self.post('ops/browser/register',{},c,token=token).status_code,200)
         self.assertEqual(self.post('ops/browser/register',{}).status_code,401)
 
-    @patch('recharge.guest_views.fetch_ohio_address')
+    @patch('recharge.guest_views.fetch_oregon_address')
     def test_address_requires_current_admin_and_existing_order(self,fetch_address):
         order,_=self.create_order()
         path=f'/api/ops/orders/{order.pk}/address'
@@ -197,7 +197,7 @@ class GuestTests(TestCase):
         c=self.ops_client()
         self.assertEqual(c.get(f'/api/ops/orders/{uuid.uuid4()}/address').status_code,404)
         fetch_address.assert_not_called()
-        fetch_address.return_value={'street':'123 Example St','city':'Columbus','state':'OH','state_full':'Ohio','postal_code':'43215'}
+        fetch_address.return_value={'street':'123 Example St','city':'Portland','state':'OR','state_full':'Oregon','postal_code':'97205'}
         response=c.get(path)
         self.assertEqual(response.status_code,200)
         self.assertEqual(response.json(),{'address':fetch_address.return_value})
@@ -740,20 +740,20 @@ class GeoIpSourceTests(SimpleTestCase):
 
 class AddressSourceTests(SimpleTestCase):
     def source(self):
-        return {'status':'ok','address':{'Address':'123  Example St','City':'Columbus',
-            'State':'OH','State_Full':'Ohio','Zip_Code':'43215',
+        return {'status':'ok','address':{'Address':'123  Example St','City':'Portland',
+            'State':'OR','State_Full':'Oregon','Zip_Code':'97205',
             'Full_Name':'Discard this','Telephone':'Discard this','Credit_Card_Number':'Discard this','CVV2':'Discard this'}}
 
     @patch('recharge.address_source.urllib.request.build_opener')
     def test_only_address_fields_are_returned_and_request_is_fixed(self,build_opener):
         response=build_opener.return_value.open.return_value.__enter__.return_value
         response.read.return_value=json.dumps(self.source()).encode()
-        address=fetch_ohio_address()
-        self.assertEqual(address,{'street':'123 Example St','city':'Columbus','state':'OH',
-                                 'state_full':'Ohio','postal_code':'43215'})
+        address=fetch_oregon_address()
+        self.assertEqual(address,{'street':'123 Example St','city':'Portland','state':'OR',
+                                 'state_full':'Oregon','postal_code':'97205'})
         args,kwargs=build_opener.return_value.open.call_args
         self.assertEqual(args[0].full_url,API_URL)
-        self.assertEqual(json.loads(args[0].data),{'path':'/usa-address/ohio','method':'address'})
+        self.assertEqual(json.loads(args[0].data),{'path':'/usa-address/oregon','method':'address'})
         self.assertNotIn('Cookie',args[0].headers)
         self.assertEqual(kwargs['timeout'],8)
 
@@ -766,10 +766,10 @@ class AddressSourceTests(SimpleTestCase):
                     json.dumps(missing_street).encode(),b'x'*65537]:
             with self.subTest(raw=raw[:60]):
                 response.read.return_value=raw
-                with self.assertRaises(Problem) as caught:fetch_ohio_address()
+                with self.assertRaises(Problem) as caught:fetch_oregon_address()
                 self.assertEqual(caught.exception.status,502)
         build_opener.return_value.open.side_effect=TimeoutError('source unavailable')
-        with self.assertRaises(Problem) as caught:fetch_ohio_address()
+        with self.assertRaises(Problem) as caught:fetch_oregon_address()
         self.assertEqual(caught.exception.status,502)
 
 

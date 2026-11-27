@@ -1,4 +1,4 @@
-"""Read address fields from the fixed Ohio address source."""
+"""Read address fields from the fixed Oregon address source."""
 import json
 import re
 import urllib.request
@@ -7,7 +7,7 @@ from http.client import HTTPException
 from .security import Problem
 
 
-SOURCE_URL = 'https://www.meiguodizhi.com/usa-address/ohio'
+SOURCE_URL = 'https://www.meiguodizhi.com/usa-address/oregon'
 API_URL = 'https://www.meiguodizhi.com/api/v1/dz'
 MAX_RESPONSE_BYTES = 65536
 
@@ -17,10 +17,10 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def fetch_ohio_address():
+def fetch_oregon_address():
     request = urllib.request.Request(
         API_URL,
-        data=json.dumps({'path': '/usa-address/ohio', 'method': 'address'}).encode(),
+        data=json.dumps({'path': '/usa-address/oregon', 'method': 'address'}).encode(),
         headers={'Content-Type': 'application/json', 'Accept': 'application/json',
                  'User-Agent': 'AgentRecharge/1.0', 'Referer': SOURCE_URL,
                  'Origin': 'https://www.meiguodizhi.com'},
@@ -48,7 +48,7 @@ def fetch_ohio_address():
                     or any(ord(char) < 32 for char in value)):
                 raise ValueError('invalid address field')
             address[name] = ' '.join(value.split())
-        if (address['state'] != 'OH' or address['state_full'] != 'Ohio'
+        if (address['state'] != 'OR' or address['state_full'] != 'Oregon'
                 or not re.fullmatch(r'\d{5}(?:-\d{4})?', address['postal_code'])):
             raise ValueError('unexpected region')
         return address

@@ -2,17 +2,20 @@ from django.urls import path
 from recharge import guest_views as views
 from recharge.views import health, ops_products
 from recharge import catalog_views as catalog
-from recharge import blog_views, ip_blocks, usdt_views, shipping_views, vault_views
+from recharge import agent_views, blog_views, ip_blocks, usdt_views, shipping_views, vault_views
 
 urlpatterns = [
     path('', catalog.catalog, name='home'),
     path('blog/', blog_views.index, name='blog'),
     path('blog/<uuid:pk>/', blog_views.detail, name='blog-detail'),
     path('blog/images/<uuid:pk>', blog_views.image, name='blog-image'),
+    path('blog/asset/<path:path>', blog_views.asset, name='blog-asset'),
     path('admin/blog/', blog_views.manage, name='blog-admin'),
+    path('admin/blog/sync', blog_views.sync, name='blog-sync'),
     path('admin/blog/new/', blog_views.edit, name='blog-create'),
     path('admin/blog/images', blog_views.upload_image, name='blog-image-upload'),
     path('admin/blog/images/<uuid:pk>/delete', blog_views.delete_image, name='blog-image-delete'),
+    path('admin/blog/images/repo/delete', blog_views.delete_repo_image, name='blog-repo-image-delete'),
     path('admin/blog/images/unlink', blog_views.remove_static_reference, name='blog-image-unlink'),
     path('admin/blog/<uuid:pk>/', blog_views.edit, name='blog-edit'),
     path('redeem', views.index, name='redeem'),
@@ -22,6 +25,23 @@ urlpatterns = [
     path('products/<uuid:pk>/usdt', usdt_views.checkout, name='usdt-checkout'),
     path('api/usdt/products/<uuid:pk>', usdt_views.create),
     path('api/usdt/orders/<uuid:pk>', usdt_views.order_status),
+    path('agent', agent_views.portal, name='agent-portal'),
+    path('agent/join/<str:token>', agent_views.join_page, name='agent-join'),
+    path('api/agent/session', agent_views.session),
+    path('api/agent/login', agent_views.login_view),
+    path('api/agent/logout', agent_views.logout_view),
+    path('api/agent/join', agent_views.join),
+    path('api/agent/cards', agent_views.cards),
+    path('api/agent/cards/<uuid:pk>', agent_views.card),
+    path('api/agent/cards/<uuid:pk>/reveal', agent_views.card_reveal),
+    path('api/agent/cards/<uuid:pk>/status', agent_views.card_status),
+    path('api/agent/redeem-cards', agent_views.redeem_cards),
+    path('api/agent/redeem-cards/<uuid:pk>/revoke', agent_views.redeem_card_revoke),
+    path('api/agent/orders', agent_views.orders),
+    path('admin/agents', agent_views.admin_page, name='agents-admin'),
+    path('api/ops/agents', agent_views.agent_list),
+    path('api/ops/agents/invites', agent_views.invites),
+    path('api/ops/agents/<uuid:pk>/status', agent_views.agent_status),
     path('admin/ip-blocks', ip_blocks.manage),
     path('api/ops/ip-blocks', ip_blocks.entries),
     path('admin/payment-cards', vault_views.payment_cards_page, name='payment-cards-admin'),

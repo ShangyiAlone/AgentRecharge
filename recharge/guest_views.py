@@ -11,7 +11,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.debug import sensitive_variables
 from django.views.decorators.http import require_GET
 from . import redemption as service
-from .address_source import fetch_ohio_address
+from .address_source import fetch_oregon_address
 from .catalog_views import available_products
 from .geoip import lookup_ip
 from .models import RedeemCard, RedemptionOrder
@@ -77,7 +77,7 @@ def state(request, data):
     if grant.get('expires', 0) > time.time():
         card = RedeemCard.objects.filter(pk=grant['card_id'], status='active', expires_at__gt=timezone.now()).first()
         if card:
-            return {'card': service.card_json(card)}
+            return {'card': service.public_card_json(card)}
     return {}
 
 @endpoint(['POST'])
@@ -87,7 +87,7 @@ def verify(request, data):
     request.session.cycle_key()
     request.session['redemption_grant'] = {'card_id': str(card.pk), 'expires': time.time()+600}
     request.session.pop('redemption_receipt', None)
-    return {'card': service.card_json(card)}
+    return {'card': service.public_card_json(card)}
 
 @sensitive_variables('data', 'bundle')
 @endpoint(['POST'])
@@ -165,7 +165,7 @@ def detail(request, data, pk):
 def order_address(request, data, pk):
     RedemptionOrder.objects.only('pk').get(pk=pk)
     throttle('ops_address', str(request.user.pk), 30, 600)
-    return {'address': fetch_ohio_address()}
+    return {'address': fetch_oregon_address()}
 
 @endpoint(['GET'], staff=True)
 def order_geoip(request, data, pk):

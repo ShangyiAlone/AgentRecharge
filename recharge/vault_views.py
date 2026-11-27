@@ -1,4 +1,4 @@
-"""支付卡池与代理池的运营页面和接口。"""
+"""支付卡池与出口 IP 的运营页面和接口。"""
 from django.db.models import Count, Q
 from django.shortcuts import render
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -56,6 +56,8 @@ def payment_card_orders(request, data):
         'id': str(order.pk), 'plan': order.card.plan, 'status': order.status,
         'email_masked': card_vault.mask_email(card_vault.decrypt(order.email_encrypted)),
         'country': proxy_pool.session_country(order),
+        'agent_id': str(order.agent_id) if order.agent_id else None,
+        'agent_name': order.agent.name if order.agent_id else '',
         'has_card': PaymentCard.objects.filter(order=order).exists(),
         'created_at': order.created_at.isoformat(),
     } for order in orders]}

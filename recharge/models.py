@@ -6,6 +6,7 @@ from django.db.models import Q
 
 class BlogPost(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    slug = models.SlugField(max_length=80, unique=True, blank=True, default='')
     title = models.CharField(max_length=160)
     summary = models.CharField(max_length=300, blank=True)
     body = models.TextField(max_length=30000, blank=True)
@@ -14,6 +15,51 @@ class BlogPost(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=['-published_at', '-id'], name='blog_publication_idx')]
+
+    def save(self, *args, **kwargs):
+        # slug 必须唯一；未显式填写时生成一个，避免空字符串撞唯一约束。
+        if not self.slug:
+            self.slug = f'post-{uuid.uuid4().hex[:10]}'
+        super().save(*args, **kwargs)
+
+
+class Agent(models.Model):
+    """下游经销商。代理拥有独立账号、独立支付卡池和独立卡密，不接触主站资源。"""
+    class Status(models.TextChoices):
+        ACTIVE = 'active', '正常'
+        SUSPENDED = 'suspended', '已停用'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                                related_name='agent_profile')
+    name = models.CharField(max_length=60)
+    contact = models.CharField(max_length=120, blank=True, default='')
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.ACTIVE)
+    note = models.CharField(max_length=240, blank=True, default='')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                   on_delete=models.PROTECT, related_name='created_agents')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['status', '-created_at'])]
+
+
+class AgentInvite(models.Model):
+    """一次性代理邀请码。明文只在创建时显示一次，库里只存摘要。"""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    token_digest = models.CharField(max_length=64, unique=True)
+    label = models.CharField(max_length=60, blank=True, default='')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                                   related_name='agent_invites')
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    used_by = models.OneToOneField(Agent, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name='invite')
+
+    class Meta:
+        indexes = [models.Index(fields=['expires_at', 'used_at'])]
 
 
 class Product(models.Model):
@@ -148,6 +194,8 @@ class DailyExposure(models.Model):
 class RedeemCard(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     issued_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    agent = models.ForeignKey('Agent', null=True, blank=True, on_delete=models.PROTECT,
+                              related_name='redeem_cards')
     issue_key = models.UUIDField(unique=True)
     code_digest = models.CharField(max_length=64, unique=True)
     hint = models.CharField(max_length=6)
@@ -158,7 +206,7 @@ class RedeemCard(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        indexes = [models.Index(fields=['status', '-created_at'])]
+        indexes = [models.Index(fields=['status', '-created_at']), models.Index(fields=['agent', 'status'])]
         constraints = [models.CheckConstraint(condition=Q(face_cents__gt=0), name='redeem_card_positive_value'),
                        models.CheckConstraint(condition=Q(status__in=['active', 'redeemed', 'revoked']), name='redeem_card_valid_state')]
 
@@ -168,6 +216,8 @@ class RedemptionOrder(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     card = models.OneToOneField(RedeemCard, on_delete=models.PROTECT)
+    agent = models.ForeignKey('Agent', null=True, blank=True, on_delete=models.PROTECT,
+                              related_name='orders')
     request_key = models.UUIDField(unique=True)
     email_encrypted = models.TextField()
     identity_digest = models.CharField(max_length=64)
@@ -193,7 +243,7 @@ class RedemptionOrder(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        indexes = [models.Index(fields=['status', '-created_at'])]
+        indexes = [models.Index(fields=['status', '-created_at']), models.Index(fields=['agent', 'status'])]
         constraints = [
             models.CheckConstraint(condition=Q(status__in=[*Order.State.values, 'closed']), name='redemption_valid_state'),
             models.CheckConstraint(condition=~Q(status='succeeded') | Q(cost_cents__isnull=False), name='redemption_paid_has_cost'),
@@ -278,6 +328,8 @@ class PaymentCard(models.Model):
         DISABLED = 'disabled', '已停用'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    agent = models.ForeignKey('Agent', null=True, blank=True, on_delete=models.PROTECT,
+                              related_name='payment_cards')
     label = models.CharField(max_length=60)
     brand = models.CharField(max_length=16, default='other')
     number_encrypted = models.TextField(blank=True, default='')
@@ -306,7 +358,9 @@ class PaymentCard(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        indexes = [models.Index(fields=['status', '-created_at']), models.Index(fields=['billing_country', 'status'])]
+        indexes = [models.Index(fields=['status', '-created_at']),
+                   models.Index(fields=['agent', 'status']),
+                   models.Index(fields=['billing_country', 'status'])]
         constraints = [
             models.CheckConstraint(condition=Q(status__in=['available', 'reserved', 'used', 'disabled']),
                                    name='payment_card_valid_state'),

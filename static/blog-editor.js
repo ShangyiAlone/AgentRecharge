@@ -12,6 +12,8 @@
   const csrf = document.querySelector('#post-form [name="csrfmiddlewaretoken"]')?.value || '';
   const postId = manager.dataset.postId || '';
   const deleteTemplate = manager.dataset.deleteTemplate;
+  const repoDeleteUrl = manager.dataset.deleteRepoUrl || '';
+  const githubEnabled = manager.dataset.githubEnabled === '1';
 
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => (
     {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));
@@ -72,6 +74,7 @@
   async function upload() {
     const files = [...input.files];
     if (!files.length) { status.textContent = '请先选择图片。'; return; }
+    if (githubEnabled && !postId) { status.textContent = '请先保存草稿，再上传图片。'; return; }
     uploadButton.disabled = true;
     status.textContent = '正在上传…';
     try {
@@ -80,8 +83,9 @@
         formData.append('image', file);
         if (postId) formData.append('post_id', postId);
         const result = await post(manager.dataset.uploadUrl, formData);
-        addImageCard(result.id, result.url, result.filename, result.size);
         insertAtCursor(`\n\n![${result.filename}](${result.url})\n`);
+        if (result.id) addImageCard(result.id, result.url, result.filename, result.size);
+        renderStaticImages();
       }
       input.value = '';
       status.textContent = '已插入正文，记得保存文章。';
@@ -94,34 +98,49 @@
 
   function renderStaticImages() {
     const found = new Set();
-    const pattern = /!\[[^\]]*\]\((\/static\/blog\/[^)\s]+)[^)]*\)|\[[^\]]*\]\((\/static\/blog\/[^)\s]+)\)/g;
+    const pattern = /!\[[^\]]*\]\((\/static\/blog\/[^)\s]+)[^)]*\)|!\[[^\]]*\]\((\/blog\/asset\/blog\/[^)\s]+)[^)]*\)/g;
     let match;
     while ((match = pattern.exec(body.value))) found.add(match[1] || match[2]);
     staticGrid.replaceChildren();
     for (const url of found) {
+      const isRepoImage = githubEnabled && postId &&
+        (url.startsWith('/static/blog/') || url.startsWith('/blog/asset/blog/'));
       const figure = document.createElement('figure');
       figure.className = 'blog-image-item';
       figure.innerHTML = `<img src="${escapeHtml(url)}" alt="" loading="lazy">
         <figcaption>${escapeHtml(url.split('/').pop())}</figcaption>
-        <button class="button small secondary" type="button">从正文移除</button>`;
+        <button class="button small ${isRepoImage ? 'danger' : 'secondary'}" type="button">${isRepoImage ? '删除仓库图片' : '从正文移除'}</button>`;
       figure.querySelector('button').addEventListener('click', async () => {
-        if (!confirm('从正文移除这张静态图片的引用？源文件不会删除。')) return;
+        if (!confirm(isRepoImage ? '删除仓库中的图片文件，并从正文移除引用？' : '从正文移除这张图片的引用？')) return;
         if (postId) {
           try {
             const data = new FormData();
             data.append('post_id', postId);
             data.append('url', url);
-            await post(manager.dataset.unlinkUrl, data);
+            if (isRepoImage) {
+              const result = await post(repoDeleteUrl, data);
+              body.value = result.body ?? removeReferenceValue(url);
+            } else {
+              await post(manager.dataset.unlinkUrl, data);
+              removeReference(url);
+            }
           } catch (error) { status.textContent = error.message; return; }
+        } else {
+          removeReference(url);
         }
-        removeReference(url);
         renderStaticImages();
-        status.textContent = '已从正文移除，记得保存文章。';
+        status.textContent = isRepoImage ? '仓库图片已删除。' : '已从正文移除，记得保存文章。';
       });
       staticGrid.append(figure);
     }
     staticEmpty.hidden = found.size > 0;
     staticGrid.hidden = found.size === 0;
+  }
+
+  function removeReferenceValue(url) {
+    const escaped = url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = new RegExp(`!\\[[^\\]]*\\]\\(${escaped}(?:\\s+"[^"]*")?\\)|\\[[^\\]]*\\]\\(${escaped}\\)`, 'g');
+    return body.value.replace(pattern, '').replace(/\n{3,}/g, '\n\n').trim();
   }
 
   uploadButton.addEventListener('click', upload);

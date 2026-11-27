@@ -3,8 +3,26 @@
 {% block blog_admin %}
 <div class="store-admin-heading">
   <h1>博客管理</h1>
-  <a class="button" href="{% url 'blog-create' %}">写文章</a>
+  <div>
+    {% if github_enabled %}
+      <form method="post" action="{% url 'blog-sync' %}" style="display:inline">
+        {% csrf_token %}
+        <button class="button secondary" type="submit">从 GitHub 同步</button>
+      </form>
+    {% endif %}
+    <a class="button" href="{% url 'blog-create' %}">写文章</a>
+  </div>
 </div>
+{% if github_enabled %}
+  <p class="muted">文章与图片会提交到 <code>{{ github_repo }}</code>（分支 {{ github_branch }}）的
+    <code>content/blog/</code> 和 <code>static/blog/</code>。</p>
+{% else %}
+  <p class="notice">尚未配置 GitHub 博客仓库；保存只会写入本机数据库。配置
+    <code>GITHUB_BLOG_REPO</code> 和 <code>GITHUB_BLOG_TOKEN</code> 后即可发布到仓库。</p>
+{% endif %}
+{% if sync_status == 'ok' %}<p class="notice green">已从 GitHub 同步文章。</p>
+{% elif sync_status == 'error' %}<p class="notice error">同步失败，请检查 GitHub 配置或网络。</p>
+{% elif sync_status == 'disabled' %}<p class="notice error">尚未配置 GitHub，无法同步。</p>{% endif %}
 <div class="table-panel">
   <div class="table-wrap">
     <table class="store-admin-table">

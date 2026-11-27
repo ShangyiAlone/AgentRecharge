@@ -154,7 +154,17 @@ def session_summary(bundle):
 def card_json(card):
     return {'id': str(card.pk), 'plan': card.plan, 'face_cents': card.face_cents,
             'hint': card.hint, 'status': card.status, 'expires_at': card.expires_at.isoformat(),
-            'created_at': card.created_at.isoformat()}
+            'created_at': card.created_at.isoformat(),
+            'agent_id': str(card.agent_id) if card.agent_id else None,
+            'agent_name': card.agent.name if card.agent_id else ''}
+
+
+def public_card_json(card):
+    """Guest-facing payload: never exposes the issuing agent or internal IDs."""
+    result = card_json(card)
+    result.pop('agent_id', None)
+    result.pop('agent_name', None)
+    return result
 
 
 def order_json(order, operator=False):
@@ -178,13 +188,15 @@ def order_json(order, operator=False):
                              'host': order.proxy.host, 'protocol': order.proxy.protocol}
                       if order.proxy_id else None,
                       proxy_assigned_at=order.proxy_assigned_at.isoformat() if order.proxy_assigned_at else None,
+                      agent_id=str(order.agent_id) if order.agent_id else None,
+                      agent_name=order.agent.name if order.agent_id else '',
                       payment_card=card_vault.card_json(card) if card else None,
                       profit_cents=order.card.face_cents - order.cost_cents if accounted else None)
     return result
 
 
 @transaction.atomic
-def generate_card(actor, data):
+def generate_card(actor, data, agent=None):
     key = request_uuid(data)
     if RedeemCard.objects.filter(issue_key=key).exists():
         raise Problem('此生成请求已完成。明文只显示一次，丢失后请作废旧卡再生成。', 409)
@@ -194,9 +206,12 @@ def generate_card(actor, data):
     if type(days) is not int or not 1 <= days <= 365:
         raise Problem('有效期必须为 1–365 天。')
     raw = 'AR-' + secrets.token_hex(20).upper()
-    card = RedeemCard.objects.create(issued_by=actor, issue_key=key, code_digest=digest(raw), hint=raw[-6:],
-                                   plan=plan, face_cents=value, expires_at=timezone.now() + timedelta(days=days))
-    audit(actor, 'card.generated', card, face_cents=value)
+    card = RedeemCard.objects.create(issued_by=actor, agent=agent, issue_key=key,
+                                   code_digest=digest(raw), hint=raw[-6:],
+                                   plan=plan, face_cents=value,
+                                   expires_at=timezone.now() + timedelta(days=days))
+    audit(actor, 'card.generated', card, face_cents=value,
+          agent=str(agent.pk) if agent else '')
     return card, raw
 
 
@@ -235,7 +250,8 @@ def submit_session(card_id, data):
         raise Problem('卡密已使用。', 409)
     expires = min(parse_datetime(bundle['expires']), timezone.now() + timedelta(hours=settings.REDEMPTION_SESSION_HOURS))
     session_regions = bundle.pop('session_regions')
-    order = RedemptionOrder.objects.create(card=card, request_key=key, email_encrypted=encrypt(bundle['email']),
+    order = RedemptionOrder.objects.create(card=card, agent=card.agent, request_key=key,
+        email_encrypted=encrypt(bundle['email']),
         identity_digest=identity, session_encrypted=encrypt(json.dumps(bundle)), credential_expires_at=expires,
         login_mode='cookie' if bundle.get('sessionToken') else 'access_token', plan_type=bundle['plan_type'],
         session_regions=session_regions)
@@ -244,8 +260,11 @@ def submit_session(card_id, data):
 
 
 @transaction.atomic
-def revoke_card(actor, pk):
-    card = RedeemCard.objects.select_for_update().get(pk=pk)
+def revoke_card(actor, pk, agent=None):
+    cards = RedeemCard.objects.select_for_update()
+    if agent is not None:
+        cards = cards.filter(agent=agent)
+    card = cards.get(pk=pk)
     if card.status != 'active':
         raise Problem('只允许作废未使用卡密。', 409)
     card.status = 'revoked'

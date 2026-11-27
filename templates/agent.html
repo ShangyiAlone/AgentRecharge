@@ -1,0 +1,98 @@
+{% extends 'store_base.html' %}
+{% load static %}
+{% block title %}代理后台 · AgentRecharge{% endblock %}
+{% block metadata %}<meta name="robots" content="noindex,nofollow,noarchive">{% endblock %}
+{% block body_attributes %}class="store-page store-admin"{% endblock %}
+{% block navigation %}
+  <a href="{% url 'home' %}">浏览商品</a>
+  <a href="{% url 'agent-portal' %}" aria-current="true">代理后台</a>
+{% endblock %}
+{% block styles %}
+  <link rel="stylesheet" href="{% static 'admin.css' %}">
+  <link rel="stylesheet" href="{% static 'agent.css' %}">
+{% endblock %}
+{% block scripts %}<script src="{% static 'agent.js' %}" defer></script>{% endblock %}
+{% block content %}
+<div class="agent-shell">
+
+  <section class="login-panel" id="agent-login">
+    <h1>代理后台</h1>
+    <p class="muted">使用管理员开通的代理账号登录，查看自己的卡、卡密和充值记录。</p>
+    <form id="agent-login-form">
+      {% csrf_token %}
+      <label class="field"><span>用户名</span><input name="username" autocomplete="username" required minlength="3" maxlength="32"></label>
+      <label class="field"><span>密码</span><input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
+      <p id="agent-login-error" class="notice error" role="alert" hidden></p>
+      <button class="button full" type="submit">登录</button>
+    </form>
+  </section>
+
+  <section id="agent-app" hidden>
+    <div class="store-admin-heading">
+      <div>
+        <h1>代理后台</h1>
+        <p class="muted" id="agent-welcome"></p>
+      </div>
+      <button class="button secondary" type="button" id="agent-logout">退出登录</button>
+    </div>
+
+    <div class="agent-tabs" role="tablist">
+      <button class="tab active" type="button" data-tab="cards">我的支付卡</button>
+      <button class="tab" type="button" data-tab="redeem">卡密</button>
+      <button class="tab" type="button" data-tab="orders">充值记录</button>
+    </div>
+
+    <section class="agent-panel" data-panel="cards">
+      <div class="metrics" id="card-stats"></div>
+      <div class="store-admin-heading">
+        <p class="muted">这里录入的卡只会用于你自己的卡密订单；一张卡只能使用一次，登记已用后会擦除卡号。</p>
+        <button class="button" type="button" id="card-add">＋ 添加支付卡</button>
+      </div>
+      <p id="card-status" role="status"></p>
+      <div class="table-panel" id="card-table" hidden><div class="table-wrap">
+        <table><thead><tr><th>卡片</th><th>有效期</th><th>账单国</th><th>状态</th><th>使用时间</th><th>操作</th></tr></thead>
+          <tbody id="card-rows"></tbody></table>
+      </div></div>
+      <p id="card-empty" class="muted" hidden>还没有支付卡。</p>
+    </section>
+
+    <section class="agent-panel" data-panel="redeem" hidden>
+      <form class="panel agent-generate" id="redeem-form">
+        <h2>生成卡密</h2>
+        <div class="field-row">
+          <label class="field"><span>套餐名称</span><input name="plan" maxlength="80" required placeholder="例如 ChatGPT Plus 1 个月"></label>
+          <label class="field"><span>面额（PHP）</span><input name="face" type="number" min="0.01" step="0.01" required placeholder="1100"></label>
+          <label class="field"><span>有效期（天）</span><input name="valid_days" type="number" min="1" max="365" value="30" required></label>
+        </div>
+        <p class="muted">卡密生成后只显示一次。客户在首页「兑换卡密」入口使用。</p>
+        <p id="redeem-error" class="notice error" role="alert" hidden></p>
+        <button class="button" type="submit">生成卡密</button>
+      </form>
+      <div class="metrics" id="redeem-stats"></div>
+      <p id="redeem-status" role="status"></p>
+      <div class="table-panel" id="redeem-table" hidden><div class="table-wrap">
+        <table><thead><tr><th>套餐</th><th>面额</th><th>卡密尾号</th><th>状态</th><th>有效期至</th><th>操作</th></tr></thead>
+          <tbody id="redeem-rows"></tbody></table>
+      </div></div>
+      <p id="redeem-empty" class="muted" hidden>还没有生成卡密。</p>
+    </section>
+
+    <section class="agent-panel" data-panel="orders" hidden>
+      <div class="metrics" id="order-stats"></div>
+      <p class="muted">只显示由你的卡密产生的充值订单；客户邮箱已打码，不显示主站成本和支付流水。</p>
+      <div class="table-panel" id="order-table" hidden><div class="table-wrap">
+        <table><thead><tr><th>时间</th><th>套餐</th><th>面额</th><th>客户</th><th>状态</th><th>备注</th></tr></thead>
+          <tbody id="order-rows"></tbody></table>
+      </div></div>
+      <p id="order-empty" class="muted" hidden>还没有充值记录。</p>
+    </section>
+  </section>
+</div>
+
+<dialog id="agent-modal"><div class="modal-body">
+  <div class="modal-heading"><div><h2 id="agent-modal-title"></h2>
+    <p id="agent-modal-sub" class="muted"></p></div>
+    <button type="button" class="icon-button" data-close-agent aria-label="关闭">×</button></div>
+  <div id="agent-modal-content"></div>
+</div></dialog>
+{% endblock %}

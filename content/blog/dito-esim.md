@@ -1,3 +1,10 @@
+---
+title: "不出国，如何拥有一个海外手机号？"
+summary: "记录菲律宾 DITO eSIM 的购买、写卡和激活流程，含实名登记与漫游注意事项。"
+slug: "dito-esim"
+published_at: "2026-11-27T00:00:00+08:00"
+---
+
 作者：**xy晓宜** · [@xiao_yi__](https://x.com/xiao_yi__)
 
 原文：[不出国，如何拥有一个海外手机号？](https://x.com/xiao_yi__/status/2124939725500985509)

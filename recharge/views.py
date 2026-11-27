@@ -20,7 +20,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET
 
 from . import services
-from .models import AuditEvent, BrowserAgent, Order, Product, Purchase
+from .models import Agent, AuditEvent, BrowserAgent, Order, Product, Purchase
 from .platforms import SUPPORTED_PLATFORMS, normalize_platform
 from .catalog_views import CATALOG_PLATFORMS
 from .security import Problem, cents_field, decrypt, digest, password_field, text_field, throttle, verify_totp
@@ -28,7 +28,7 @@ from .security import Problem, cents_field, decrypt, digest, password_field, tex
 logger = logging.getLogger(__name__)
 
 
-def endpoint(methods, auth=False, staff=False, agent=False):
+def endpoint(methods, auth=False, staff=False, agent=False, reseller=False):
     def decorate(function):
         @wraps(function)
         def wrapped(request, *args, **kwargs):
@@ -46,6 +46,13 @@ def endpoint(methods, auth=False, staff=False, agent=False):
                     request.user = request.agent.operator
                     if not request.user.is_staff or not request.user.is_active:
                         raise Problem('没有运营权限。', 403)
+                elif reseller:
+                    if not request.user.is_authenticated or not request.user.is_active:
+                        raise Problem('请先登录代理后台。', 401)
+                    profile = Agent.objects.filter(user=request.user, status=Agent.Status.ACTIVE).first()
+                    if profile is None:
+                        raise Problem('代理账号未开通或已停用。', 403)
+                    request.agent_profile = profile
                 elif staff or auth:
                     if not request.user.is_authenticated:
                         raise Problem('请先登录。', 401)

@@ -1,0 +1,63 @@
+.agent-shell {
+  width: min(1180px, 100%);
+  margin: 0 auto;
+  padding-bottom: 40px;
+}
+
+.agent-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid #e1e9e5;
+  margin: 18px 0 0;
+}
+
+.agent-tabs .tab {
+  padding: 13px 18px;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: #8e9a82;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.agent-tabs .tab.active {
+  border-bottom-color: #146b60;
+  color: #146b60;
+  font-weight: 500;
+}
+
+.agent-panel {
+  margin-top: 22px;
+}
+
+.agent-generate {
+  max-width: 780px;
+  margin-bottom: 22px;
+}
+
+.agent-generate h2 {
+  margin-top: 0;
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.agent-panel .store-admin-heading {
+  margin-top: 10px;
+}
+
+@media (max-width: 760px) {
+  .field-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .agent-tabs .tab {
+    flex: 1;
+    padding-inline: 8px;
+  }
+}

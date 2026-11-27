@@ -6,6 +6,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
 
+from recharge import github_blog
 from recharge.models import BlogPost
 from recharge.services import audit
 
@@ -20,11 +21,15 @@ class Command(BaseCommand):
         parser.add_argument('--publish', action='store_true')
 
     def handle(self, *args, **options):
+        meta = github_blog.parse_markdown(
+            (settings.BASE_DIR / 'content/blog/dito-esim.md').read_text(encoding='utf-8'),
+            'dito-esim')
         with transaction.atomic():
             post, created = BlogPost.objects.get_or_create(pk=POST_ID, defaults={
-                'title': '不出国，如何拥有一个海外手机号？',
-                'summary': 'xy晓宜的 DITO eSIM 实测记录：购买、EasyEUICC 白卡写入、真实身份登记与保号说明。',
-                'body': (settings.BASE_DIR / 'content/blog/dito-esim.md').read_text(encoding='utf-8'),
+                'slug': 'dito-esim',
+                'title': meta['title'] or '不出国，如何拥有一个海外手机号？',
+                'summary': meta['summary'] or 'xy晓宜的 DITO eSIM 实测记录：购买、EasyEUICC 白卡写入、真实身份登记与保号说明。',
+                'body': meta['body'],
             })
             if created:
                 audit(None, 'blog.imported', post, source=SOURCE)

@@ -55,7 +55,7 @@
         button.textContent = label;
         button.addEventListener('click', async () => {
           button.disabled = true;
-          status.textContent = label === '检测' ? '正在检测代理出口…' : '';
+          status.textContent = label === '检测' ? '正在检测出口连通性…' : '';
           try { await handler(); } catch (error) { status.textContent = error.message; }
           finally { button.disabled = false; }
         });
@@ -101,7 +101,7 @@
 
   function proxyForm(proxy) {
     const editing = Boolean(proxy);
-    openModal(editing ? '编辑代理' : '添加代理',
+    openModal(editing ? '编辑出口 IP' : '添加出口 IP',
       editing ? '密码留空表示保持不变。' : 'HTTP/HTTPS 支持账号密码鉴权；SOCKS5 仅支持无密码。',
       `<form id="proxy-form">
         <label class="field"><span>名称</span><input name="label" required maxlength="60" value="${editing ? esc(proxy.label) : ''}" placeholder="例如 PH 住宅 01"></label>
@@ -123,9 +123,9 @@
         </div>
         <label class="field"><span>服务商</span><input name="provider" maxlength="60" value="${editing ? esc(proxy.provider) : ''}"></label>
         <label class="field"><span>备注</span><input name="note" maxlength="240" value="${editing ? esc(proxy.note) : ''}"></label>
-        <p class="muted">订单账单国必须与会话国一致，所以请按国家维护代理。检测由服务器发起，只做出口连通性验证。</p>
+        <p class="muted">订单账单国必须与会话国一致，所以请按国家维护出口 IP。检测由服务器发起，只做出口连通性验证。</p>
         <p data-error role="alert"></p>
-        <button class="button full" type="submit">${editing ? '保存修改' : '添加代理'}</button>
+        <button class="button full" type="submit">${editing ? '保存修改' : '添加出口 IP'}</button>
       </form>`);
     modalContent.querySelector('#proxy-form').dataset.id = editing ? proxy.id : '';
   }

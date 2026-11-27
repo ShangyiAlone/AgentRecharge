@@ -2,18 +2,20 @@ import hashlib
 import os
 import re
 import time
+import uuid
 from functools import wraps
 
 from django import forms
 from django.conf import settings
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.http import HttpResponse, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
+from . import github_blog
 from .models import BlogImage, BlogPost
 from .services import audit
 
@@ -25,14 +27,27 @@ IMAGE_TYPES = (
     (b'GIF89a', 'image/gif', 'gif'),
 )
 IMAGE_REFERENCE = re.compile(r'!\[[^\]]*\]\(([^)\s]+)[^)]*\)|\[[^\]]*\]\(([^)\s]+)[^)]*\)')
+SLUG_RE = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 
 
 class BlogPostForm(forms.ModelForm):
     class Meta:
         model = BlogPost
-        fields = ('title', 'summary', 'body')
-        labels = {'title': '标题', 'summary': '摘要（选填）', 'body': '正文'}
-        widgets = {'body': forms.Textarea(attrs={'rows': 18})}
+        fields = ('title', 'summary', 'slug', 'body')
+        labels = {'title': '标题', 'summary': '摘要（选填）', 'slug': '仓库文件名（英文短名，选填）',
+                  'body': '正文'}
+        widgets = {'body': forms.Textarea(attrs={'rows': 18}),
+                   'slug': forms.TextInput(attrs={'placeholder': '例如 dito-esim，留空自动生成'}),
+                   'summary': forms.TextInput(attrs={'maxlength': 300})}
+
+
+def normalize_slug(value):
+    slug = str(value or '').strip().lower()
+    if not slug:
+        return f'post-{uuid.uuid4().hex[:10]}'
+    if len(slug) > 80 or not SLUG_RE.fullmatch(slug):
+        raise ValueError('仓库短名只能使用小写英文、数字和短横线。')
+    return slug
 
 
 def operator_page(view):
@@ -125,11 +140,43 @@ def image(request, pk):
 
 
 @require_safe
+def asset(request, path):
+    """Serve blog images from the repo/disk, falling back to GitHub in production."""
+    found = github_blog.read_asset(path)
+    if not found:
+        raise Http404
+    data, _source = found
+    response = HttpResponse(data, content_type=github_blog.content_type(path))
+    response['Cache-Control'] = 'public, max-age=3600'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
+
+
+@require_safe
 @operator_page
 def manage(request):
     posts = BlogPost.objects.defer('body').order_by('-updated_at', '-pk')
     page = Paginator(posts, 20).get_page(request.GET.get('page'))
-    return render(request, 'blog/manage.html', {'page': page})
+    return render(request, 'blog/manage.html', {
+        'page': page,
+        'github_enabled': github_blog.configured(),
+        'github_repo': settings.GITHUB_BLOG_REPO,
+        'github_branch': settings.GITHUB_BLOG_BRANCH,
+        'sync_status': request.GET.get('sync', ''),
+    })
+
+
+@require_POST
+@operator_page
+def sync(request):
+    if not github_blog.configured():
+        return redirect(reverse('blog-admin') + '?sync=disabled')
+    try:
+        count = github_blog.pull_posts()
+    except github_blog.GitHubError:
+        return redirect(reverse('blog-admin') + '?sync=error')
+    audit(request.user, 'blog.synced', None, count=count)
+    return redirect(reverse('blog-admin') + f'?sync=ok&count={count}')
 
 
 @require_http_methods(['GET', 'POST'])
@@ -150,17 +197,45 @@ def edit(request, pk=None):
                 elif will_be_public and not form.cleaned_data['body']:
                     form.add_error('body', '发布文章需要填写正文。')
                 else:
-                    entry = form.save(commit=False)
-                    if action == 'publish' and not entry.published_at:
-                        entry.published_at = timezone.now()
-                    elif action == 'unpublish':
-                        entry.published_at = None
-                    entry.save()
-                    adopt_images(entry)
-                    audit(request.user, f'blog.{action}', entry)
-                    return redirect('blog-admin')
+                    try:
+                        slug = normalize_slug(form.cleaned_data.get('slug'))
+                    except ValueError as exc:
+                        form.add_error('slug', str(exc))
+                    else:
+                        conflicting = BlogPost.objects.filter(slug=slug)
+                        if post is not None:
+                            conflicting = conflicting.exclude(pk=post.pk)
+                        if conflicting.exists():
+                            form.add_error('slug', '这个仓库短名已被其他文章使用。')
+                        else:
+                            entry = form.save(commit=False)
+                            entry.slug = slug
+                            if action == 'publish' and not entry.published_at:
+                                entry.published_at = timezone.now()
+                            elif action == 'unpublish':
+                                entry.published_at = None
+                            old_slug = post.slug if post else ''
+                            if github_blog.configured():
+                                try:
+                                    github_blog.put_post(entry, message=f'blog: {action} {slug}')
+                                    if old_slug and old_slug != slug:
+                                        github_blog.delete_file(
+                                            github_blog.markdown_path(old_slug),
+                                            f'blog: rename {old_slug} -> {slug}')
+                                except github_blog.GitHubError as exc:
+                                    form.add_error(None, f'GitHub 提交失败：{exc}')
+                            if not form.errors:
+                                entry.save()
+                                adopt_images(entry)
+                                audit(request.user, f'blog.{action}', entry, slug=slug)
+                                return redirect('blog-admin')
     images = list(post.images.order_by('-created_at')) if post else []
-    return render(request, 'blog/edit.html', {'form': form, 'post': post, 'images': images})
+    return render(request, 'blog/edit.html', {
+        'form': form, 'post': post, 'images': images,
+        'github_enabled': github_blog.configured(),
+        'github_repo': settings.GITHUB_BLOG_REPO,
+        'github_branch': settings.GITHUB_BLOG_BRANCH,
+    })
 
 
 @require_POST
@@ -181,6 +256,23 @@ def upload_image(request):
     post_id = request.POST.get('post_id')
     if post_id:
         post = BlogPost.objects.filter(pk=post_id).first()
+
+    if github_blog.configured():
+        if post is None:
+            return JsonResponse({'error': '请先保存草稿，再上传图片。'}, status=400)
+        filename = safe_filename(upload.name)
+        stem = filename.rsplit('.', 1)[0][:50].strip('._') or 'image'
+        filename = f'{stem}-{hashlib.sha256(data).hexdigest()[:8]}.{extension}'
+        try:
+            repo_path = github_blog.put_image(post, filename, data)
+        except github_blog.GitHubError as exc:
+            return JsonResponse({'error': f'GitHub 上传失败：{exc}'}, status=502)
+        audit(request.user, 'blog.image_uploaded', post, path=repo_path, size=len(data),
+              content_type=content_type)
+        return JsonResponse({'url': github_blog.asset_url(repo_path), 'filename': filename,
+                             'size': len(data), 'repo_path': repo_path})
+
+    # 本地未配置 GitHub 时保留数据库上传，便于开发和测试。
     filename = safe_filename(upload.name)
     if '.' not in filename:
         filename = f'{filename}.{extension}'
@@ -209,6 +301,38 @@ def delete_image(request, pk):
           filename=entry.filename)
     entry.delete()
     return JsonResponse({'ok': True})
+
+
+@require_POST
+@operator_api
+def delete_repo_image(request):
+    """Delete a repository image and remove its Markdown reference."""
+    post = get_object_or_404(BlogPost, pk=request.POST.get('post_id'))
+    url = str(request.POST.get('url') or '')
+    if url.startswith('/static/'):
+        repo_path = url[1:]
+    elif url.startswith('/blog/asset/'):
+        repo_path = 'static/' + url[len('/blog/asset/'):]
+    else:
+        return JsonResponse({'error': '图片地址无效。'}, status=400)
+    static_dir = settings.GITHUB_BLOG_STATIC_DIR.strip('/') + '/'
+    if not repo_path.startswith(static_dir) or '..' in repo_path:
+        return JsonResponse({'error': '图片地址无效。'}, status=400)
+    if github_blog.configured():
+        try:
+            github_blog.delete_image(repo_path, post.slug)
+        except github_blog.GitHubError as exc:
+            return JsonResponse({'error': f'GitHub 删除失败：{exc}'}, status=502)
+    body = remove_image_reference(post.body, url)
+    post.body = body
+    post.save(update_fields=['body', 'updated_at'])
+    if github_blog.configured():
+        try:
+            github_blog.put_post(post, message=f'blog: remove image {post.slug}')
+        except github_blog.GitHubError as exc:
+            return JsonResponse({'error': f'图片已删除，但正文提交 GitHub 失败：{exc}'}, status=502)
+    audit(request.user, 'blog.image_deleted', post, path=repo_path)
+    return JsonResponse({'ok': True, 'body': body})
 
 
 @require_POST

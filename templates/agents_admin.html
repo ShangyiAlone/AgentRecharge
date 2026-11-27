@@ -1,0 +1,49 @@
+{% extends 'store_base.html' %}
+{% load static %}
+{% block title %}代理管理 · AgentRecharge{% endblock %}
+{% block metadata %}<meta name="robots" content="noindex,nofollow,noarchive">{% endblock %}
+{% block body_attributes %}class="store-page store-admin"{% endblock %}
+{% block navigation %}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'admin.css' %}">{% endblock %}
+{% block scripts %}<script src="{% static 'agents-admin.js' %}" defer></script>{% endblock %}
+{% block content %}
+<div class="admin-shell has-sidebar">
+  {% include 'admin_nav.html' with admin_section='agents' %}
+  <section class="admin-content">
+    <div class="store-admin-heading">
+      <h1>代理管理</h1>
+      <div>
+        <button class="button secondary" id="agent-refresh">刷新</button>
+        <button class="button" id="agent-invite">＋ 生成邀请码</button>
+      </div>
+    </div>
+    <p class="muted">代理是下游经销商：各自拥有独立账号、支付卡池、卡密和充值记录。
+      代理只能使用自己的卡完成自己卡密的订单，主站资源与代理资源互不可见。</p>
+    <div class="metrics" id="agent-stats"></div>
+    <p id="agent-status" role="status"></p>
+    <a id="agent-login" href="/admin" hidden>管理员登录</a>
+
+    <div class="table-panel space-top" id="agent-table" hidden><div class="table-wrap">
+      <table><thead><tr>
+        <th>代理</th><th>联系方式</th><th>状态</th><th>支付卡</th><th>未用卡密</th>
+        <th>充值订单</th><th>成交金额</th><th>操作</th>
+      </tr></thead><tbody id="agent-rows"></tbody></table>
+    </div></div>
+    <p id="agent-empty" hidden>还没有代理账号。生成邀请码发给经销商即可开通。</p>
+
+    <h2 class="space-top">未使用的邀请码</h2>
+    <div class="table-panel"><div class="table-wrap">
+      <table><thead><tr><th>备注</th><th>创建人</th><th>创建时间</th><th>过期时间</th><th>状态</th></tr></thead>
+        <tbody id="invite-rows"></tbody></table>
+    </div></div>
+    <p id="invite-empty" class="muted">没有未使用的邀请码。</p>
+
+    <dialog id="agent-modal"><div class="modal-body">
+      <div class="modal-heading"><div><h2 id="agent-modal-title">生成代理邀请码</h2>
+        <p id="agent-modal-sub" class="muted"></p></div>
+        <button type="button" class="icon-button" data-close-agent aria-label="关闭">×</button></div>
+      <div id="agent-modal-content"></div>
+    </div></dialog>
+  </section>
+</div>
+{% endblock %}

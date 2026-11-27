@@ -93,7 +93,13 @@ def card_json(card):
         'charged_cents': card.charged_cents, 'charge_reference': card.charge_reference,
         'secrets_wiped_at': card.secrets_wiped_at.isoformat() if card.secrets_wiped_at else None,
         'created_at': card.created_at.isoformat(),
+        'agent_id': str(card.agent_id) if card.agent_id else None,
+        'agent_name': card.agent.name if card.agent_id else '',
     }
+
+
+def _owned(qs, agent):
+    return qs.filter(agent=agent) if agent is not None else qs
 
 
 def reveal_json(card):
@@ -156,9 +162,9 @@ def _currency(data):
 
 
 @transaction.atomic
-def create_card(actor, data):
+def create_card(actor, data, agent=None):
     throttle('card_create', str(actor.pk), 60, 600)
-    if PaymentCard.objects.count() >= MAX_CARDS:
+    if PaymentCard.objects.filter(agent=agent).count() >= MAX_CARDS:
         raise Problem('支付卡数量已达上限。')
     label = text_field(data, 'label', 1, 60)
     number = normalize_number(data.get('number')) if data.get('number') else ''
@@ -191,16 +197,17 @@ def create_card(actor, data):
         holder_encrypted=encrypt(holder) if holder else '',
         billing_country=_country(data), billing_encrypted=encrypt(json.dumps(billing)) if any(billing.values()) else '',
         currency=_currency(data), balance_cents=balance, note=_billing_field(data, 'note', 240),
-        created_by=actor,
+        created_by=actor, agent=agent,
     )
-    audit(actor, 'payment_card.created', card, brand=brand, last4=last4, country=card.billing_country)
+    audit(actor, 'payment_card.created', card, brand=brand, last4=last4,
+          country=card.billing_country, agent=str(agent.pk) if agent else '')
     return card
 
 
 @transaction.atomic
-def update_card(actor, pk, data):
+def update_card(actor, pk, data, agent=None):
     throttle('card_update', str(actor.pk), 120, 600)
-    card = PaymentCard.objects.select_for_update().get(pk=pk)
+    card = _owned(PaymentCard.objects.select_for_update(), agent).get(pk=pk)
     if card.status != PaymentCard.State.AVAILABLE:
         raise Problem('只有未使用的卡可以修改；已预留或已使用的卡请保持原记录。', 409)
     if 'label' in data:
@@ -244,17 +251,18 @@ def update_card(actor, pk, data):
     return card
 
 
-def reveal_card(actor, pk):
+def reveal_card(actor, pk, agent=None):
     throttle('card_reveal', str(actor.pk), 30, 600)
-    card = PaymentCard.objects.get(pk=pk)
+    card = _owned(PaymentCard.objects, agent).get(pk=pk)
     payload = reveal_json(card)
-    audit(actor, 'payment_card.revealed', card, last4=card.last4)
+    audit(actor, 'payment_card.revealed', card, last4=card.last4,
+          agent=str(agent.pk) if agent else '')
     return payload
 
 
-def set_active(actor, pk, active):
+def set_active(actor, pk, active, agent=None):
     with transaction.atomic():
-        card = PaymentCard.objects.select_for_update().get(pk=pk)
+        card = _owned(PaymentCard.objects.select_for_update(), agent).get(pk=pk)
         if active:
             if card.status != PaymentCard.State.DISABLED:
                 raise Problem('只有已停用的卡可以重新启用。', 409)
@@ -287,6 +295,8 @@ def reserve_card(actor, pk, data):
     if PaymentCard.objects.filter(order=order).exists():
         raise Problem('该订单已经绑定支付卡，请先解除。', 409)
     card = PaymentCard.objects.select_for_update().get(pk=pk)
+    if card.agent_id != order.agent_id:
+        raise Problem('这张卡属于其他卡池，不能用于此订单。', 409)
     if card.status != PaymentCard.State.AVAILABLE:
         raise Problem('这张卡已预留、已使用或已停用。', 409)
     session_country = str((order.session_regions or {}).get('country', '')).strip().upper()
@@ -348,6 +358,11 @@ def mark_used(actor, pk, data):
         order = _open_order(uuid.UUID(str(data.get('order_id', ''))))
         if PaymentCard.objects.filter(order=order).exists():
             raise Problem('该订单已经绑定其他支付卡。', 409)
+    if card.agent_id != order.agent_id:
+        raise Problem('这张卡属于其他卡池，不能用于此订单。', 409)
+    session_country = str((order.session_regions or {}).get('country', '')).strip().upper()
+    if session_country and card.billing_country != session_country:
+        raise Problem(f'卡的账单国（{card.billing_country or "未填写"}）与会话国（{session_country}）不一致，不能用于本单。', 409)
     moment = parse_used_at(data.get('used_at'))
     reference = str(data.get('reference', '')).strip()
     if reference and not REFERENCE_RE.fullmatch(reference):
@@ -374,7 +389,8 @@ def mark_used(actor, pk, data):
 
 
 def available_cards_for(order):
-    query = PaymentCard.objects.filter(status=PaymentCard.State.AVAILABLE)
+    query = PaymentCard.objects.filter(status=PaymentCard.State.AVAILABLE,
+                                       agent_id=order.agent_id)
     country = str((order.session_regions or {}).get('country', '')).strip().upper()
     if country:
         query = query.filter(billing_country=country)

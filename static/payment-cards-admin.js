@@ -49,7 +49,7 @@
     rows.replaceChildren();
     for (const card of cards) {
       const row = rows.insertRow();
-      row.insertCell().innerHTML = `<strong>${esc(card.label)}</strong><small>${esc(card.brand.toUpperCase())} ···· ${esc(card.last4)} · ${esc(card.currency)}</small>`;
+      row.insertCell().innerHTML = `<strong>${esc(card.label)}</strong><small>${esc(card.brand.toUpperCase())} ···· ${esc(card.last4)} · ${esc(card.currency)}${card.agent_name ? ' · 代理：' + esc(card.agent_name) : ''}</small>`;
       row.insertCell().textContent = `${String(card.exp_month).padStart(2, '0')}/${card.exp_year}`;
       row.insertCell().textContent = card.billing_country || '—';
       row.insertCell().innerHTML = badge(card);
@@ -124,7 +124,7 @@
 
   function orderOptions(list) {
     return `<option value="">选择订单</option>` + list.map(order => (
-      `<option value="${esc(order.id)}">${esc(order.plan)} · ${esc(order.email_masked)} · ${esc(order.country || '未知国家')} · ${esc(order.id.slice(0, 8))}</option>`
+      `<option value="${esc(order.id)}">${esc(order.plan)} · ${esc(order.email_masked)} · ${esc(order.country || '未知国家')}${order.agent_name ? ' · 代理：' + esc(order.agent_name) : ''} · ${esc(order.id.slice(0, 8))}</option>`
     )).join('');
   }
 
@@ -183,7 +183,8 @@
   }
 
   async function reserve(card) {
-    const list = (await openOrders()).filter(order => !order.has_card);
+    const list = (await openOrders()).filter(order =>
+      !order.has_card && (order.agent_id || null) === (card.agent_id || null));
     if (!list.length) { openModal('绑定订单', '暂无待处理订单。', '<p class="muted">没有可以绑定支付卡的订单。</p>'); return; }
     openModal('绑定订单', '预留后这张卡不会给其他订单使用；订单完成时会自动登记为已使用。',
       `<form id="reserve-form" data-id="${esc(card.id)}">
@@ -194,7 +195,8 @@
   }
 
   async function use(card) {
-    const list = card.status === 'reserved' ? [] : (await openOrders()).filter(order => !order.has_card);
+    const list = card.status === 'reserved' ? [] : (await openOrders()).filter(order =>
+      !order.has_card && (order.agent_id || null) === (card.agent_id || null));
     const localNow = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     openModal('登记支付卡已使用', '确认银行已真实扣款后再登记。登记后完整卡号与 CVV 会被擦除，只保留尾号和使用时间。',
       `<form id="use-form" data-id="${esc(card.id)}">

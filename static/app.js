@@ -64,7 +64,7 @@ function adminOrders(d){
  const rows=d.orders.items.map(o=>{
   const canClose=['queued','processing'].includes(o.status)&&(!o.assigned_to||o.assigned_to===state.operator.username);
   return html`<tr><td>${canClose?html`<input class="order-select" type="checkbox" data-order-id="${esc(o.id)}" data-version="${o.version}" aria-label="选择订单">`:''}</td>
-  <td><strong>${esc(o.plan)}</strong><small>${esc(o.id.slice(0,8))}</small></td><td>${esc(o.email)}</td><td>${badge(o.status)}</td>
+  <td><strong>${esc(o.plan)}</strong><small>${esc(o.id.slice(0,8))}${o.agent_name?html` · 代理：${esc(o.agent_name)}`:''}</small></td><td>${esc(o.email)}</td><td>${badge(o.status)}</td>
   <td><span class="badge ${o.login_mode==='cookie'?'active':''}">${o.login_mode==='cookie'?t('含会话 Cookie'):t('仅 accessToken')}</span></td>
   <td>${esc(date(o.created_at))}</td><td><button class="button small secondary" data-action="order" data-id="${esc(o.id)}">进入订单 →</button></td></tr>`;
  }).join('');
@@ -81,7 +81,7 @@ function adminOrders(d){
 }
 
 function adminCards(d){
- const rows=d.cards.items.map(c=>html`<tr><td><strong>${esc(c.plan)}</strong><small>尾号 ${esc(c.hint)}</small></td>
+ const rows=d.cards.items.map(c=>html`<tr><td><strong>${esc(c.plan)}</strong><small>尾号 ${esc(c.hint)}${c.agent_name?html` · 代理：${esc(c.agent_name)}`:''}</small></td>
  <td>${money(c.face_cents)}</td><td>${badge(c.status)}</td><td>${esc(date(c.expires_at))}</td>
  <td>${c.status==='active'?html`<button class="button small secondary" data-action="revoke" data-id="${esc(c.id)}">作废</button>`:'—'}</td></tr>`).join('');
  return html`<div class="admin-heading"><h1>卡密管理</h1><button class="button" data-action="generate">＋ 生成卡密</button></div>
@@ -165,6 +165,7 @@ function renderOrder(){
   [t('账单IP'),ipRow],[t('账单国家'),countryRow||t('未提供')],[t('账单城市'),cityRow||t('未提供')],[t('面值'),money(o.face_cents)],
   [t('代理出口'),o.proxy?`${o.proxy.label} (${o.proxy.country||'—'}) · ${o.proxy.protocol}://${o.proxy.host}`:t('未使用代理')],
    [t('支付卡'),o.payment_card?`${o.payment_card.brand.toUpperCase()} ···· ${o.payment_card.last4}`:t('未选择')],
+   [t('代理归属'),o.agent_name||t('主站')],
    [t('接手管理员'),o.assigned_to||t('尚未接手')],[t('提交时间'),date(o.created_at)]];
  if(canWork)accountRows.push([t('登录资料可用至'),date(o.credential_expires_at)]);
  const geoRetry=geo?.error?html`<button class="text-button" data-action="retry-geo">${t('重新查询账单 IP 归属地')}</button>`:'';
@@ -252,7 +253,8 @@ async function action(el){const a=el.dataset.action;
  if(a==='bind-card'){
   const {items}=await api('ops/payment-cards?status=available');
   const country=(state.detail.session_regions||{}).country||'';
-  const usable=items.filter(card=>!country||card.billing_country===country);
+  const agent=state.detail.agent_id||null;
+  const usable=items.filter(card=>(card.agent_id||null)===agent&&(!country||card.billing_country===country));
   modal(t('选择支付卡'),t('只显示可用且账单国与会话国一致的卡。'),usable.length?html`<form id="bind-card-form">
    <label class="field"><span>支付卡</span><select name="card_id" required><option value="">选择支付卡</option>
    ${usable.map(card=>html`<option value="${esc(card.id)}">${esc(card.label)} · ${esc(card.brand.toUpperCase())} ···· ${esc(card.last4)} · ${esc(card.billing_country||'—')}</option>`).join('')}</select></label>

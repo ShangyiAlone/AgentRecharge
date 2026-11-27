@@ -79,7 +79,7 @@ def fixture_page(browser, language, locale, admin=False):
         elif path.endswith('/address'):
             if data.get('bad_address'):
                 return route.fulfill(status=502, json={'error': '地址暂时获取失败，请稍后重试。'})
-            result = {'address': {'street': '123 Example St', 'city': 'Columbus', 'state': 'OH', 'state_full': 'Ohio', 'postal_code': '43215'}}
+            result = {'address': {'street': '123 Example St', 'city': 'Portland', 'state': 'OR', 'state_full': 'Oregon', 'postal_code': '97205'}}
         elif path.endswith('/geoip'):
             if data.get('bad_geo'):
                 return route.fulfill(status=502, json={'error': '账单 IP 归属地查询失败，请稍后重试。'})

@@ -33,9 +33,19 @@
          data-post-id="{{ post.pk|default:'' }}"
          data-upload-url="{% url 'blog-image-upload' %}"
          data-unlink-url="{% url 'blog-image-unlink' %}"
+         data-delete-repo-url="{% url 'blog-repo-image-delete' %}"
+         data-github-enabled="{{ github_enabled|yesno:'1,0' }}"
          data-delete-template="{% url 'blog-image-delete' '00000000-0000-0000-0000-000000000000' %}">
   <h2>文章图片</h2>
-  <p class="muted">上传后会插入到正文光标处。图片保存在数据库中，删除后同时从正文移除；旧版 <code>/static/blog/</code> 图片是程序文件，生产环境只读，只能从正文移除引用。</p>
+  {% if github_enabled %}
+    <p class="muted">图片会提交到 GitHub 仓库 <code>{{ github_repo }}</code> 的
+      <code>static/blog/{{ post.slug|default:'&lt;slug&gt;' }}/</code>（分支 {{ github_branch }}）。
+      删除图片会同时删除仓库文件并更新正文。</p>
+    {% if not post %}<p class="notice">新文章请先保存草稿，再上传图片。</p>{% endif %}
+  {% else %}
+    <p class="notice">尚未配置 GitHub 博客仓库（<code>GITHUB_BLOG_REPO</code>、<code>GITHUB_BLOG_TOKEN</code>），
+      本次上传只保存在本机数据库，不会进入仓库。</p>
+  {% endif %}
   <div class="blog-editor-actions">
     <input type="file" id="image-input" accept="image/png,image/jpeg,image/gif,image/webp" multiple>
     <button class="button secondary" type="button" id="image-upload">上传并插入正文</button>
@@ -50,8 +60,8 @@
       </figure>
     {% endfor %}
   </div>
-  <h3>正文中的旧版静态图片</h3>
+  <h3>正文中的图片</h3>
   <div class="blog-image-grid" id="static-grid"></div>
-  <p class="muted" id="static-empty">正文里没有旧版静态图片。</p>
+  <p class="muted" id="static-empty">正文里没有图片。</p>
 </section>
 {% endblock %}

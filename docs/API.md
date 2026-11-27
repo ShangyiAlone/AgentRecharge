@@ -19,6 +19,31 @@ JSON 需包含 `user.email`、UUID `account.id`、有效格式 `accessToken`、�
 
 同一建单请求网络重试复用 UUID；卡密不能生成多单。所有详情查询绑定浏览器 session，不接受 URL 中指定用户订单。
 
+## 代理后台（`/agent`）
+
+代理通过管理员生成的一次性邀请码开通，不开放自由注册。代理接口使用同源 session cookie 与 CSRF，但只允许 `Agent.status=active` 的账号；停用后立即失去访问权限。
+
+| 路径 | 方法与请求 |
+| --- | --- |
+| `/agent/join/{token}` | GET：一次性邀请码开通页面 |
+| `/api/agent/join` | POST：`token`、`username`、`password`（至少 12 位）、`name`、可选 `contact`；邀请码只能使用一次 |
+| `/api/agent/session` | GET：CSRF 与当前代理身份 |
+| `/api/agent/login` | POST：`username`、`password`；停用账号拒绝登录 |
+| `/api/agent/logout` | POST：清除会话 |
+| `/api/agent/cards` | GET：只返回本代理支付卡及统计；POST：新增支付卡，卡号/CVV 加密保存 |
+| `/api/agent/cards/{id}` | POST：修改本代理未使用的支付卡 |
+| `/api/agent/cards/{id}/reveal` | POST：显示本代理卡号/CVV/账单地址，限速并记审计 |
+| `/api/agent/cards/{id}/status` | POST：`action=disable|enable` |
+| `/api/agent/redeem-cards` | GET：本代理卡密；POST：`request_key`、`plan`、`face_cents`、`valid_days`，明文只返回一次 |
+| `/api/agent/redeem-cards/{id}/revoke` | POST：只能作废本代理未使用卡密 |
+| `/api/agent/orders` | GET：只返回本代理卡密产生的订单，客户邮箱已打码，不返回主站成本或支付流水 |
+
+管理员接口：`GET /api/ops/agents`（代理列表与统计）、`GET|POST /api/ops/agents/invites`（邀请码）、`POST /api/ops/agents/{id}/status`（`suspend|activate`）。页面入口为 `/admin/agents`。
+
+## 博客管理
+
+文章保存、发布、撤回和图片上传都会通过 GitHub Contents API 提交到配置的仓库；未配置 `GITHUB_BLOG_REPO`/`GITHUB_BLOG_TOKEN` 时降级为只写数据库。公开图片通过 `/blog/asset/blog/<slug>/<file>` 读取，可在只读的生产容器中从 GitHub 回源并缓存。管理页的「从 GitHub 同步」调用 `POST /admin/blog/sync`。
+
 ## 管理员（独立 `/admin`）
 
 管理员网页和本地助手登录后的验证有效期均为 24 小时。
@@ -31,7 +56,7 @@ JSON 需包含 `user.email`、UUID `account.id`、有效格式 `accessToken`、�
 | `/api/ops/cards/generate` | GET：可发卡的已上架 GPT 商品。POST：UUID `product_id`、确认的人民币价格 `sale_cents`（整数分）、`valid_days`（1–365）、UUID `request_key`。名称及面值由服务端按商品获取，明文卡密仅此响应可见 |
 | `/api/ops/cards/{id}/revoke` | POST：仅作废未兑换卡密 |
 | `/api/ops/orders/{id}` | GET：完整账户邮箱及处理信息，不返回令牌 |
-| `/api/ops/orders/{id}/address` | GET：获取 Ohio 地址，仅返回街道、城市、州及邮编；来源暂不可用时返回 502，可重试 |
+| `/api/ops/orders/{id}/address` | GET：获取 Oregon 地址，仅返回街道、城市、州及邮编；来源暂不可用时返回 502，可重试 |
 | `/api/ops/orders/{id}/geoip` | GET：查询订单 `session_regions.ip` 的归属地（国家/地区/城市/ISP，仅发送该 IP）；无 IP 返回 `geo:null`，来源暂不可用时返回 502，可重试 |
 | `/api/ops/orders/{id}/transition` | POST：`action`、整数 `version`、`confirmed:true` 与相应流水/金额/原因 |
 | `/api/ops/orders/batch-close` | POST：`orders:[{id,version},…]`、`confirmed:true`，最多 200 单。返回 `closed`、`failed` 及逐单 `results` |
