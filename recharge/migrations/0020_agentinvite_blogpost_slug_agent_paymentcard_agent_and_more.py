@@ -43,7 +43,12 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='blogpost',
             name='slug',
-            field=models.SlugField(blank=True, default='', max_length=80),
+            # db_index=False so the follow-up AlterField below creates the
+            # UNIQUE constraint and its varchar_pattern_ops index only once.
+            # SlugField defaults to db_index=True, and leaving it enabled would
+            # schedule a deferred pattern_ops index that collides with the one
+            # the AlterField creates immediately.
+            field=models.SlugField(blank=True, db_index=False, default='', max_length=80),
         ),
         migrations.RunPython(assign_slugs, migrations.RunPython.noop),
         migrations.AlterField(
