@@ -4,25 +4,6 @@ from django.db import models
 from django.db.models import Q
 
 
-class BlogPost(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    slug = models.SlugField(max_length=80, unique=True, blank=True, default='')
-    title = models.CharField(max_length=160)
-    summary = models.CharField(max_length=300, blank=True)
-    body = models.TextField(max_length=30000, blank=True)
-    published_at = models.DateTimeField(null=True, blank=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        indexes = [models.Index(fields=['-published_at', '-id'], name='blog_publication_idx')]
-
-    def save(self, *args, **kwargs):
-        # slug 必须唯一；未显式填写时生成一个，避免空字符串撞唯一约束。
-        if not self.slug:
-            self.slug = f'post-{uuid.uuid4().hex[:10]}'
-        super().save(*args, **kwargs)
-
-
 class Agent(models.Model):
     """下游经销商。代理拥有独立账号、独立支付卡池和独立卡密，不接触主站资源。"""
     class Status(models.TextChoices):
@@ -444,17 +425,4 @@ class BrowserLaunch(models.Model):
     expires_at = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)
 
-class BlogImage(models.Model):
-    """博客配图存放在数据库，避免生产容器只读文件系统导致上传丢失。"""
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    post = models.ForeignKey(BlogPost, null=True, blank=True, on_delete=models.CASCADE, related_name='images')
-    filename = models.CharField(max_length=120)
-    content_type = models.CharField(max_length=40)
-    size = models.PositiveIntegerField()
-    sha256 = models.CharField(max_length=64, db_index=True)
-    data = models.BinaryField()
-    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
-    created_at = models.DateTimeField(auto_now_add=True)
 
-    class Meta:
-        indexes = [models.Index(fields=['post', '-created_at'])]

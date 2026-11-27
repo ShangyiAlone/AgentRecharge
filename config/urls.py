@@ -2,22 +2,10 @@ from django.urls import path
 from recharge import guest_views as views
 from recharge.views import health, ops_products
 from recharge import catalog_views as catalog
-from recharge import agent_views, blog_views, ip_blocks, usdt_views, shipping_views, vault_views
+from recharge import agent_views, ip_blocks, usdt_views, shipping_views, vault_views
 
 urlpatterns = [
     path('', catalog.catalog, name='home'),
-    path('blog/', blog_views.index, name='blog'),
-    path('blog/<uuid:pk>/', blog_views.detail, name='blog-detail'),
-    path('blog/images/<uuid:pk>', blog_views.image, name='blog-image'),
-    path('blog/asset/<path:path>', blog_views.asset, name='blog-asset'),
-    path('admin/blog/', blog_views.manage, name='blog-admin'),
-    path('admin/blog/sync', blog_views.sync, name='blog-sync'),
-    path('admin/blog/new/', blog_views.edit, name='blog-create'),
-    path('admin/blog/images', blog_views.upload_image, name='blog-image-upload'),
-    path('admin/blog/images/<uuid:pk>/delete', blog_views.delete_image, name='blog-image-delete'),
-    path('admin/blog/images/repo/delete', blog_views.delete_repo_image, name='blog-repo-image-delete'),
-    path('admin/blog/images/unlink', blog_views.remove_static_reference, name='blog-image-unlink'),
-    path('admin/blog/<uuid:pk>/', blog_views.edit, name='blog-edit'),
     path('redeem', views.index, name='redeem'),
     path('products', catalog.catalog, name='catalog'),
     path('products/services/<slug:platform>', catalog.service_detail, name='service-detail'),

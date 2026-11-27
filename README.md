@@ -18,12 +18,6 @@ bash scripts/dev.sh
 
 商品首页为 `http://localhost:8000/`，卡密兑换位于 `/redeem`；管理员打开 `http://localhost:8000/admin`。
 
-公开博客位于 `/blog/`。博客以 GitHub 仓库为版本来源：管理员在「博客管理 → 写文章」保存或发布时，正文提交为 `content/blog/<slug>.md`，上传图片提交到 `static/blog/<slug>/`。正文支持 Markdown 标题、列表、链接和图片，原始 HTML 不执行。发布后的文章可继续编辑或撤回为草稿；删除图片会同时删除仓库文件并更新正文。
-
-启用方式：在 `.env` 中设置 `GITHUB_BLOG_REPO=owner/repo`、`GITHUB_BLOG_TOKEN=...`（细粒度令牌，只需该仓库 Contents 读写权限）和可选的 `GITHUB_BLOG_BRANCH`，重启后生效。未配置时编辑器仍可用，但只写入数据库。已经手工写在仓库里的文章，可在「博客管理」点「从 GitHub 同步」或执行 `python manage.py sync_blog` 导入；`python manage.py sync_blog --push` 会把数据库文章推送到仓库。生产容器只读，博客图片通过 `/blog/asset/blog/<slug>/<file>` 读取；本地缺失时从 GitHub 取回并缓存在 `/tmp`。
-
-首篇 DITO 教程正文在 `content/blog/dito-esim.md`，配图位于 `static/blog/dito-esim/`。执行 `python manage.py publish_dito_article --publish` 可发布；重复执行不会新增重复文章，也不会覆盖后台编辑过的正文。
-
 ## 代理（下游经销商）
 
 代理不是出口 IP。代理是拥有独立账号的下游经销商：管理员在「代理管理」生成一次性邀请码，经销商打开 `/agent/join/<token>` 设置用户名和密码后开通。代理登录 `/agent` 后只能看到自己的支付卡、卡密和由其卡密产生的充值记录，主站资源与代理资源互不可见。
@@ -165,7 +159,7 @@ bash scripts/deploy.sh
 
 服务器访问默认 PyPI 源较慢时，可临时指定可信的公开镜像：`DEPLOY_PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple bash scripts/deploy.sh`。依赖仍按锁文件校验哈希，该参数仅用于镜像构建。
 
-脚本先在 `/var/backups/agentrecharge` 创建仅当前用户可读的数据库、配置和旧版本备份，保留旧镜像，再从 `origin/main` 快进更新、构建、校验代理配置、迁移数据库并更新服务。不会覆盖 `.env`，不会删除数据库卷；存在已跟踪的服务器本地改动时拒绝继续。部署使用仓库专用只读密钥，不要使用个人全权限令牌；博客的 `GITHUB_BLOG_TOKEN` 应单独创建，仅授予目标仓库 Contents 读写权限，并只保存在服务器 `.env`（权限 600）。
+脚本先在 `/var/backups/agentrecharge` 创建仅当前用户可读的数据库、配置和旧版本备份，保留旧镜像，再从 `origin/main` 快进更新、构建、校验代理配置、迁移数据库并更新服务。不会覆盖 `.env`，不会删除数据库卷；存在已跟踪的服务器本地改动时拒绝继续。部署使用仓库专用只读密钥，不要使用个人全权限令牌。
 
 管理员浏览器助手运行在本机，不在 Docker 中运行。源站与外层反向代理都要允许 256KB JSON 请求，但无需开放远程调试或 VNC 端口。
 

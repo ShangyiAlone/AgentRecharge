@@ -14,7 +14,7 @@ from django.db import IntegrityError, OperationalError, transaction
 from django.db.models import F, Sum
 from django.http import HttpResponse, JsonResponse
 from django.middleware.csrf import get_token
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET
@@ -179,6 +179,22 @@ def admin_page(request):
     response = render(request, 'admin.html')
     response['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
     return response
+
+
+def operator_page(view):
+    """Gate an admin HTML page on a fresh operator login and mark it noindex."""
+    @wraps(view)
+    def wrapped(request, *args, **kwargs):
+        user = request.user
+        mfa_at = request.session.get('operator_mfa_at', 0)
+        if not (user.is_authenticated and user.is_active and user.is_staff
+                and 0 <= time.time() - mfa_at <= settings.OPERATOR_SESSION_SECONDS):
+            response = redirect('/admin')
+        else:
+            response = view(request, *args, **kwargs)
+        response['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
+        return response
+    return wrapped
 
 
 @require_GET

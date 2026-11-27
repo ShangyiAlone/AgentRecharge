@@ -40,10 +40,6 @@ JSON 需包含 `user.email`、UUID `account.id`、有效格式 `accessToken`、�
 
 管理员接口：`GET /api/ops/agents`（代理列表与统计）、`GET|POST /api/ops/agents/invites`（邀请码）、`POST /api/ops/agents/{id}/status`（`suspend|activate`）。页面入口为 `/admin/agents`。
 
-## 博客管理
-
-文章保存、发布、撤回和图片上传都会通过 GitHub Contents API 提交到配置的仓库；未配置 `GITHUB_BLOG_REPO`/`GITHUB_BLOG_TOKEN` 时降级为只写数据库。公开图片通过 `/blog/asset/blog/<slug>/<file>` 读取，可在只读的生产容器中从 GitHub 回源并缓存。管理页的「从 GitHub 同步」调用 `POST /admin/blog/sync`。
-
 ## 管理员（独立 `/admin`）
 
 管理员网页和本地助手登录后的验证有效期均为 24 小时。

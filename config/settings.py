@@ -133,12 +133,4 @@ DAILY_REDEEM_LIMIT_CENTS = int(os.environ.get('DAILY_REDEEM_LIMIT_CENTS', '10000
 DEFAULT_EXCEPTION_REPORTER_FILTER = 'django.views.debug.SafeExceptionReporterFilter'
 REDEMPTION_SESSION_HOURS = 6
 
-# 博客以 GitHub 仓库为编辑与版本来源；图片也提交到同一仓库的 static/blog/<slug>/。
-# 未配置时后台仍可编辑，但只写入数据库，不会提交到 GitHub。
-GITHUB_BLOG_TOKEN = os.environ.get('GITHUB_BLOG_TOKEN', '')
-GITHUB_BLOG_REPO = os.environ.get('GITHUB_BLOG_REPO', '')  # owner/repo
-GITHUB_BLOG_BRANCH = os.environ.get('GITHUB_BLOG_BRANCH', 'main')
-GITHUB_BLOG_CONTENT_DIR = os.environ.get('GITHUB_BLOG_CONTENT_DIR', 'content/blog')
-GITHUB_BLOG_STATIC_DIR = os.environ.get('GITHUB_BLOG_STATIC_DIR', 'static/blog')
-GITHUB_BLOG_API = os.environ.get('GITHUB_BLOG_API', 'https://api.github.com')
 AGENT_INVITE_DAYS = int(os.environ.get('AGENT_INVITE_DAYS', '14'))

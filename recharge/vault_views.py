@@ -4,10 +4,9 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET
 
 from . import card_vault
-from .blog_views import operator_page
 from .models import PaymentCard, RedemptionOrder
 from .security import Problem
-from .views import endpoint
+from .views import endpoint, operator_page
 
 
 def _session_country(order):

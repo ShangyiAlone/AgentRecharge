@@ -21,11 +21,10 @@ from django.views.decorators.debug import sensitive_variables
 from django.views.decorators.http import require_GET
 
 from . import card_vault, redemption as service
-from .blog_views import operator_page
 from .catalog_views import available_products
 from .models import Agent, AgentInvite, PaymentCard, RedeemCard, RedemptionOrder
 from .security import Problem, decrypt, digest, password_field, text_field, throttle
-from .views import endpoint, ip
+from .views import endpoint, ip, operator_page
 
 USERNAME_RE = re.compile(r'[a-z0-9_.-]{3,32}')
 

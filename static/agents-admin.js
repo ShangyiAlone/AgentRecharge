@@ -136,7 +136,7 @@
       openModal('邀请码已生成', '只显示这一次。请通过私聊发给经销商。', `
         <p class="muted">有效期至 ${esc(when(result.invite.expires_at))}</p>
         <div class="code-output" id="invite-link">${esc(url)}</div>
-        <div class="blog-editor-actions">
+        <div class="modal-actions">
           <button class="button secondary" type="button" id="copy-invite">复制邀请链接</button>
           <button class="button" type="button" data-close-agent>关闭</button>
         </div>`);

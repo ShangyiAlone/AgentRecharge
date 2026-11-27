@@ -285,7 +285,7 @@
       });
       openModal('卡密已生成', '只显示这一次，请立即复制发给客户。',
         `<div class="code-output" id="new-code">${esc(result.code)}</div>
-         <div class="blog-editor-actions">
+         <div class="modal-actions">
            <button class="button secondary" type="button" id="copy-code">复制卡密</button>
            <button class="button" type="button" data-close-agent>关闭</button>
          </div>`);

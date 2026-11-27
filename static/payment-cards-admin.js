@@ -175,7 +175,7 @@
         <div class="detail-row"><span>账单国</span><strong>${esc(value.billing_country || '—')}</strong></div>
         <div class="detail-row"><span>账单地址</span><strong>${esc(address || '—')}</strong></div>
       </div>
-      <div class="blog-editor-actions">
+      <div class="modal-actions">
         <button class="button secondary" type="button" data-copy-card="${esc(value.number)}">复制卡号</button>
         <button class="button secondary" type="button" data-copy-card="${esc(value.cvv)}">复制 CVV</button>
         <button class="button" type="button" data-close-card>关闭</button>
