@@ -18,7 +18,7 @@ def _session_country(order):
 @ensure_csrf_cookie
 @operator_page
 def payment_cards_page(request):
-    response = render(request, 'payment_cards_admin.html')
+    response = render(request, 'payment_cards_admin.html', {'admin_section': 'payment-cards'})
     response['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
     return response
 

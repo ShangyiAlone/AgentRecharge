@@ -242,7 +242,7 @@ def orders(request, data):
 @ensure_csrf_cookie
 @operator_page
 def admin_page(request):
-    response = render(request, 'agents_admin.html')
+    response = render(request, 'agents_admin.html', {'admin_section': 'agents'})
     response['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
     return response
 

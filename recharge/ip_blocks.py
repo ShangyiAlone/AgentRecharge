@@ -15,7 +15,7 @@ from .views import canonical_ip, endpoint, ip
 @require_GET
 @ensure_csrf_cookie
 def manage(request):
-    response = render(request, 'ip_blocks.html')
+    response = render(request, 'ip_blocks.html', {'admin_section': 'ip-blocks'})
     response['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
     return response
 

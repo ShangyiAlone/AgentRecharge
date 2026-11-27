@@ -1,37 +1,30 @@
-{% extends 'store_base.html' %}
+{% extends 'admin_base.html' %}
 {% load static %}
 {% block title %}支付卡池 · AgentRecharge{% endblock %}
 {% block title_attributes %}data-i18n="支付卡池"{% endblock %}
-{% block metadata %}<meta name="robots" content="noindex,nofollow,noarchive">{% endblock %}
-{% block body_attributes %}class="store-page store-admin"{% endblock %}
-{% block navigation %}{% endblock %}
-{% block styles %}<link rel="stylesheet" href="{% static 'admin.css' %}">{% endblock %}
+{% block body_attributes %} class="store-admin"{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'catalog.css' %}">{% endblock %}
 {% block scripts %}<script src="{% static 'payment-cards-admin.js' %}" defer></script>{% endblock %}
 {% block content %}
-<div class="admin-shell has-sidebar">
-  {% include 'admin_nav.html' with admin_section='payment-cards' %}
-  <section class="admin-content">
-    <div class="store-admin-heading">
-      <h1 data-i18n="支付卡池">支付卡池</h1>
-      <div><button class="button secondary" id="card-refresh" data-i18n="刷新">刷新</button>
-      <button class="button" id="card-add">＋ 添加支付卡</button></div>
-    </div>
-    <p class="muted">每张卡只能用于一个订单。登记「已使用」后会记录使用时间，并立即擦除卡号与 CVV，只保留尾号、订单和账单记录。</p>
-    <div class="metrics" id="card-stats"></div>
-    <p id="card-status" role="status"></p>
-    <a id="card-login" href="/admin" hidden data-i18n="管理员登录">管理员登录</a>
-    <div class="table-panel space-top" id="card-table" hidden><div class="table-wrap">
-      <table><thead><tr>
-        <th>卡片</th><th>有效期</th><th>账单国</th><th>状态</th><th>绑定订单</th><th>使用时间</th><th>操作</th>
-      </tr></thead><tbody id="card-rows"></tbody></table>
-    </div></div>
-    <p id="card-empty" hidden>暂无支付卡。</p>
+  <div class="store-admin-heading">
+    <h1 data-i18n="支付卡池">支付卡池</h1>
+    <div><button class="button secondary" id="card-refresh" data-i18n="刷新">刷新</button>
+    <button class="button" id="card-add">＋ 添加支付卡</button></div>
+  </div>
+  <p class="muted">每张卡只能用于一个订单。登记「已使用」后会记录使用时间，并立即擦除卡号与 CVV，只保留尾号、订单和账单记录。</p>
+  <div class="metrics" id="card-stats"></div>
+  <p id="card-status" role="status"></p>
+  <a id="card-login" href="/admin" hidden data-i18n="管理员登录">管理员登录</a>
+  <div class="table-panel space-top" id="card-table" hidden><div class="table-wrap">
+    <table><thead><tr>
+      <th>卡片</th><th>有效期</th><th>账单国</th><th>状态</th><th>绑定订单</th><th>使用时间</th><th>操作</th>
+    </tr></thead><tbody id="card-rows"></tbody></table>
+  </div></div>
+  <p id="card-empty" hidden>暂无支付卡。</p>
 
-    <dialog id="card-modal"><div class="modal-body">
-      <div class="modal-heading"><div><h2 id="card-modal-title">添加支付卡</h2><p id="card-modal-sub" class="muted"></p></div>
-        <button type="button" class="icon-button" data-close-card aria-label="关闭">×</button></div>
-      <div id="card-modal-content"></div>
-    </div></dialog>
-  </section>
-</div>
+  <dialog id="card-modal"><div class="modal-body">
+    <div class="modal-heading"><div><h2 id="card-modal-title">添加支付卡</h2><p id="card-modal-sub" class="muted"></p></div>
+      <button type="button" class="icon-button" data-close-card aria-label="关闭">×</button></div>
+    <div id="card-modal-content"></div>
+  </div></dialog>
 {% endblock %}

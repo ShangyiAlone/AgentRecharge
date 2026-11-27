@@ -103,6 +103,7 @@ def service_detail(request, platform):
 @require_GET
 def manage(request):
     # The management shell exposes no product data. Its API requires a fresh admin login.
-    response = render(request, 'products_admin.html', {'platforms': CATALOG_PLATFORMS})
+    response = render(request, 'products_admin.html',
+                      {'platforms': CATALOG_PLATFORMS, 'admin_section': 'products'})
     response['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
     return response

@@ -67,19 +67,19 @@ body[data-admin='true'] > .admin-shell {
   padding: 0;
 }
 
-.admin-main .admin-heading, .admin-content .store-admin-heading {
+.admin-main .admin-heading, .admin-main .store-admin-heading, .admin-content .store-admin-heading {
   min-height: 40px;
   margin-block: 0 22px;
 }
 
-.admin-main .admin-heading h1, .admin-content .store-admin-heading h1 {
+.admin-main .admin-heading h1, .admin-main .store-admin-heading h1, .admin-content .store-admin-heading h1 {
   margin: 0;
   font-size: clamp(25px, 3vw, 34px);
   letter-spacing: -.035em;
   line-height: 1.25;
 }
 
-.admin-main .admin-heading .muted, .admin-content .store-admin-heading p {
+.admin-main .admin-heading .muted, .admin-main .store-admin-heading p, .admin-content .store-admin-heading p {
   margin: 7px 0 0;
 }
 

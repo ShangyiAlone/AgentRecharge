@@ -14,7 +14,7 @@ from .views import endpoint
 
 @require_GET
 def manage(request):
-    response = render(request, 'shipments_admin.html')
+    response = render(request, 'shipments_admin.html', {'admin_section': 'shipments'})
     response['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
     return response
 

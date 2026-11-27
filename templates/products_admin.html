@@ -1,16 +1,11 @@
-{% extends 'store_base.html' %}
+{% extends 'admin_base.html' %}
 {% load static %}
 {% block title %}商品管理 · AgentRecharge{% endblock %}
 {% block title_attributes %}data-i18n="商品管理 · AgentRecharge"{% endblock %}
-{% block metadata %}<meta name="robots" content="noindex,nofollow,noarchive">{% endblock %}
-{% block body_attributes %}class="store-page store-admin"{% endblock %}
-{% block navigation %}{% endblock %}
-{% block styles %}<link rel="stylesheet" href="{% static 'admin.css' %}">{% endblock %}
+{% block body_attributes %} class="store-admin"{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'catalog.css' %}">{% endblock %}
 {% block scripts %}<script src="{% static 'products-admin.js' %}" defer></script>{% endblock %}
 {% block content %}
-<div class="admin-shell has-sidebar">
-{% include 'admin_nav.html' with admin_section='products' %}
-<div class="admin-content">
 <div class="store-admin-heading"><div><h1 data-i18n="商品管理">商品管理</h1><p>配置商品、USDT 售价、实物库存和上架状态。</p></div><button class="button" id="add-product" hidden data-i18n="新增商品">新增商品</button></div>
 <p id="catalog-status" class="catalog-status" role="status"></p>
 <div id="catalog-error" class="catalog-error" role="alert"></div>
@@ -32,6 +27,4 @@
     <div class="editor-buttons"><button class="button" id="save-product" type="submit" data-i18n="保存商品">保存商品</button><button class="button secondary" id="cancel-editor" type="button" data-i18n="取消">取消</button></div>
   </form>
 </dialog>
-</div>
-</div>
 {% endblock %}
