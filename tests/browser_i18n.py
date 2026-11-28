@@ -17,7 +17,7 @@ django.setup()
 BASE = 'http://localhost:8766'
 LANGUAGES = ('zh-CN', 'ru', 'be', 'fa', 'en')
 LOCALES = ('zh-CN', 'ru-RU', 'be-BY', 'fa-IR', 'en-US')
-COMMAND = '.venv/bin/python scripts/fulfillment_browser.py --server https://ai.ringguard.app --browser-mode payment'
+COMMAND = '.venv/bin/python scripts/fulfillment_browser.py --server https://recharge.example.com --browser-mode payment'
 RAW_PLAN = 'Plan <script>synthetic</script>'
 RAW_NOTE = '核对账户 <script>synthetic</script>'
 SESSION = json.dumps({'user': {'email': 'friend@example.test'}, 'account': {'id': 'synthetic-account'}, 'accessToken': 'synthetic-token', 'expires': '2099-01-01T00:00:00Z'})
@@ -132,9 +132,9 @@ with sync_playwright() as p:
         no_chinese(page, '#modal', language)
         links = page.locator('.contact-card a')
         assert links.count() == 5
-        expected_links = ['mqqapi://card/show_pslcard?src_type=internal&version=1&uin=829073118&card_type=group&source=qrcode', 'https://wpa.qq.com/msgrd?v=3&uin=0000000000&site=qq&menu=yes', 'https://t.me/XyTechFinds', 'https://t.me/rRingAI', 'https://wa.me/85254903555']
+        expected_links = ['mqqapi://card/show_pslcard?src_type=internal&version=1&uin=123456789&card_type=group&source=qrcode', 'https://wpa.qq.com/msgrd?v=3&uin=987654321&site=qq&menu=yes', 'https://t.me/ExampleSupport', 'https://t.me/ExampleChannel', 'https://wa.me/15550100000']
         assert links.evaluate_all('(nodes)=>nodes.map(el=>el.getAttribute("href"))') == expected_links
-        for contact_id, value in [('qq-group','829073118'),('qq-person','0000000000'),('telegram','@XyTechFinds'),('channel','@rRingAI'),('whatsapp','+852 5490 3555')]:
+        for contact_id, value in [('qq-group','123456789'),('qq-person','987654321'),('telegram','@ExampleSupport'),('channel','@ExampleChannel'),('whatsapp','+1 555 010 0000')]:
             page.locator(f'[data-contact={contact_id}]').click()
             expect(page.locator('#modal-content .toast').last).to_be_visible()
             assert page.evaluate('navigator.clipboard.readText()') == value

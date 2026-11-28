@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="{% static 'admin.css' %}">
   {% block styles %}{% endblock %}
   <script src="{% static 'i18n.js' %}" defer></script>
+  {{ customer_contacts|json_script:"customer-contacts" }}
   <script src="{% static 'contacts.js' %}" defer></script>
 </head>
 <body data-admin="true"{% block body_attributes %}{% endblock %}>

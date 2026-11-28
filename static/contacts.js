@@ -1,8 +1,22 @@
 'use strict';
-window.CustomerContacts=[
- {id:'qq-group',label:'QQ群',value:'829073118',url:'mqqapi://card/show_pslcard?src_type=internal&version=1&uin=829073118&card_type=group&source=qrcode'},
- {id:'qq-person',label:'个人 QQ',value:'0000000000',url:'https://wpa.qq.com/msgrd?v=3&uin=0000000000&site=qq&menu=yes'},
- {id:'telegram',label:'Telegram 客服',value:'@XyTechFinds',url:'https://t.me/XyTechFinds'},
- {id:'channel',label:'Telegram 频道',value:'@rRingAI',url:'https://t.me/rRingAI'},
- {id:'whatsapp',label:'WhatsApp',value:'+852 5490 3555',url:'https://wa.me/85254903555'}
-];
+(() => {
+  // 仓库内置的是示例联系方式；线上由 CUSTOMER_CONTACTS 环境变量注入真实值。
+  const fallback = [
+    {id:'qq-group',label:'QQ群',value:'123456789',url:'mqqapi://card/show_pslcard?src_type=internal&version=1&uin=123456789&card_type=group&source=qrcode'},
+    {id:'qq-person',label:'个人 QQ',value:'987654321',url:'https://wpa.qq.com/msgrd?v=3&uin=987654321&site=qq&menu=yes'},
+    {id:'telegram',label:'Telegram 客服',value:'@ExampleSupport',url:'https://t.me/ExampleSupport'},
+    {id:'channel',label:'Telegram 频道',value:'@ExampleChannel',url:'https://t.me/ExampleChannel'},
+    {id:'whatsapp',label:'WhatsApp',value:'+1 555 010 0000',url:'https://wa.me/15550100000'}
+  ];
+  const node = document.getElementById('customer-contacts');
+  let contacts = fallback;
+  if (node) {
+    try {
+      const parsed = JSON.parse(node.textContent);
+      if (Array.isArray(parsed) && parsed.length) contacts = parsed;
+    } catch (error) {
+      contacts = fallback;
+    }
+  }
+  window.CustomerContacts = contacts;
+})();

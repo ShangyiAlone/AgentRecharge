@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="{% static 'catalog.css' %}">
   {% block styles %}{% endblock %}
   <script src="{% static 'i18n.js' %}" defer></script>
+  {{ customer_contacts|json_script:"customer-contacts" }}
   <script src="{% static 'contacts.js' %}" defer></script>
   <script src="{% static 'catalog.js' %}" defer></script>
   {% block scripts %}{% endblock %}

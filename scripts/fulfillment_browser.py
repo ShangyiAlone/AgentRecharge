@@ -1404,7 +1404,7 @@ def run(api, browser_mode='temporary', browser_channel='chrome', *, session_only
 
 def main():
     parser = argparse.ArgumentParser(description='管理员本机浏览器助手；临时或付款专用模式，不执行付款')
-    parser.add_argument('--server', help='你自己的服务地址，如 https://ai.ringguard.app')
+    parser.add_argument('--server', help='你自己的服务地址，如 https://recharge.example.com')
     parser.add_argument('--browser-mode', choices=('temporary', 'payment'), default='temporary',
                         help='temporary：每单临时窗口（默认）；payment：保留本机 Google/付款设置，一次一单')
     parser.add_argument('--browser-channel', choices=('chrome', 'msedge'), default='chrome',

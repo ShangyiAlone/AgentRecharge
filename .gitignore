@@ -18,4 +18,8 @@ backups/
 session-*.json
 *.log
 ._*
+.codex-attachments/
+outputs/
+scripts/phone_recorder.py
+scripts/run_mitmweb.exp
 /.alipay-sandbox.json

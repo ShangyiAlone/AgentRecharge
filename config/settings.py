@@ -61,7 +61,8 @@ ROOT_URLCONF = 'config.urls'
 WSGI_APPLICATION = 'config.wsgi.application'
 TEMPLATES = [{'BACKEND': 'django.template.backends.django.DjangoTemplates',
               'DIRS': [BASE_DIR / 'templates'], 'APP_DIRS': True,
-              'OPTIONS': {'context_processors': ['django.template.context_processors.request']}}]
+              'OPTIONS': {'context_processors': ['django.template.context_processors.request',
+                                                 'recharge.context_processors.customer_contacts']}}]
 database_url = os.environ.get('DATABASE_URL')
 if PRODUCTION and (not database_url or not database_url.startswith(('postgres://', 'postgresql://'))):
     raise ImproperlyConfigured('Production requires PostgreSQL DATABASE_URL')
@@ -118,6 +119,37 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = 262144
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 20
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 SUPPORT_CONTACT = os.environ.get('SUPPORT_CONTACT', '请通过原购卡渠道联系商家')
+# 客服联系方式：默认是示例值，线上通过 CUSTOMER_CONTACTS 环境变量注入真实联系方式。
+DEFAULT_CUSTOMER_CONTACTS = [
+    {'id': 'qq-group', 'label': 'QQ群', 'value': '123456789',
+     'url': 'mqqapi://card/show_pslcard?src_type=internal&version=1&uin=123456789&card_type=group&source=qrcode'},
+    {'id': 'qq-person', 'label': '个人 QQ', 'value': '987654321',
+     'url': 'https://wpa.qq.com/msgrd?v=3&uin=987654321&site=qq&menu=yes'},
+    {'id': 'telegram', 'label': 'Telegram 客服', 'value': '@ExampleSupport',
+     'url': 'https://t.me/ExampleSupport'},
+    {'id': 'channel', 'label': 'Telegram 频道', 'value': '@ExampleChannel',
+     'url': 'https://t.me/ExampleChannel'},
+    {'id': 'whatsapp', 'label': 'WhatsApp', 'value': '+1 555 010 0000',
+     'url': 'https://wa.me/15550100000'},
+]
+
+
+def load_customer_contacts(raw):
+    if not raw:
+        return DEFAULT_CUSTOMER_CONTACTS
+    try:
+        items = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise ImproperlyConfigured('CUSTOMER_CONTACTS 必须是合法的 JSON 数组。') from error
+    if not isinstance(items, list) or not all(
+            isinstance(item, dict)
+            and all(isinstance(item.get(key), str) and item[key] for key in ('id', 'label', 'value', 'url'))
+            for item in items):
+        raise ImproperlyConfigured('CUSTOMER_CONTACTS 每项必须包含 id、label、value、url 字符串。')
+    return items
+
+
+CUSTOMER_CONTACTS = load_customer_contacts(os.environ.get('CUSTOMER_CONTACTS', '').strip())
 MAX_ORDER_CENTS = int(os.environ.get('MAX_ORDER_CENTS', '500000'))
 USDT_MODE = os.environ.get('USDT_MODE', '')
 USDT_TRON_ADDRESS = os.environ.get('USDT_TRON_ADDRESS', '')
@@ -127,7 +159,7 @@ USDT_ISSUER = os.environ.get('USDT_ISSUER', '')
 TRONGRID_API_KEY = os.environ.get('TRONGRID_API_KEY', '')
 BSC_RPC_URL = os.environ.get('BSC_RPC_URL', '')
 RESEND_API_KEY = os.environ.get('RESEND_API_KEY', '')
-USDT_MAIL_FROM = os.environ.get('USDT_MAIL_FROM', 'AgentRecharge <no-reply@ringguard.app>')
+USDT_MAIL_FROM = os.environ.get('USDT_MAIL_FROM', 'AgentRecharge <no-reply@example.com>')
 USDT_TEST_EMAIL = os.environ.get('USDT_TEST_EMAIL', '')
 DAILY_REDEEM_LIMIT_CENTS = int(os.environ.get('DAILY_REDEEM_LIMIT_CENTS', '1000000'))
 DEFAULT_EXCEPTION_REPORTER_FILTER = 'django.views.debug.SafeExceptionReporterFilter'

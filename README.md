@@ -69,7 +69,7 @@ bash scripts/dev.sh
 
 ```bash
 uv pip install --python .venv/bin/python --require-hashes -r requirements-browser.txt
-.venv/bin/python scripts/fulfillment_browser.py --server https://ai.ringguard.app
+.venv/bin/python scripts/fulfillment_browser.py --server https://recharge.example.com
 ```
 
 需要本机已安装 Google Chrome。浏览器依赖是独立锁文件，**不要安装到公网 Web 容器**。本地开发可使用 `--server http://localhost:8000`；非 loopback 地址强制 HTTPS，客户端不跟随重定向，也不关闭 TLS 证书验证。
@@ -95,7 +95,7 @@ uv pip install --python .venv/bin/python --require-hashes -r requirements-browse
 之后每天启动：
 
 ```bash
-.venv/bin/python scripts/fulfillment_browser.py --server https://ai.ringguard.app --browser-mode payment
+.venv/bin/python scripts/fulfillment_browser.py --server https://recharge.example.com --browser-mode payment
 ```
 
 先关闭旧版助手及付款窗口，再运行首次配置。原有 `.payment-browser/` 可以继续使用，无需把账号写入任何配置文件。
@@ -117,7 +117,7 @@ Compose 为应用容器配置独立的出站网络，以访问地址来源；应
 
 ## 用户联系客服
 
-用户兑换页各步骤均提供「联系客服」，弹窗显示公开联系方式并可复制。Telegram 客服 `@XyTechFinds`、频道 `https://t.me/rRingAI` 和 WhatsApp `+852 5490 3555` 使用对应 HTTPS 联系链接；个人 QQ `0000000000` 使用 QQ 联系入口，QQ群 `829073118` 尝试唤起 QQ 群名片。QQ 跳转依赖本机客户端及版本，无法打开时可复制号码在 QQ 搜索。所有入口只打开联系页面，不自动发送消息，不附带 Session、卡密或订单资料。联系方式为用户明确要求公开的信息，浏览器登录和支付资料仍被 Git/部署包排除。
+用户兑换页各步骤均提供「联系客服」，弹窗显示公开联系方式并可复制。联系方式由 `CUSTOMER_CONTACTS` 环境变量以 JSON 数组配置（`id`、`label`、`value`、`url`），仓库默认是示例值，线上在 `.env` 注入真实值。QQ 类入口只唤起 QQ 客户端或联系页，Telegram 与 WhatsApp 使用对应 HTTPS 链接；所有入口只打开联系页面，不自动发送消息，不附带 Session、卡密或订单资料。
 
 ## 网页语言
 
@@ -179,7 +179,7 @@ docker compose exec -T app python manage.py cleanup_security
 | --- | --- | --- |
 | TRON Shasta | `USDT_TRON_ADDRESS`、`TRONGRID_API_KEY` | 测试网公开收款地址及 TronGrid 查询密钥 |
 | BSC Testnet | `USDT_BSC_ADDRESS`、`BSC_RPC_URL`、`USDT_BSC_TEST_CONTRACT` | 测试网公开收款地址、支持 `finalized` 区块的 HTTPS RPC、18 位小数的测试代币合约 |
-| RingGuard 发信 | `RESEND_API_KEY`、`USDT_TEST_EMAIL` | `ringguard.app` 的仅发信密钥和允许接收测试码的邮箱，可用 Resend 的 `delivered@resend.dev` 验证服务接受邮件 |
+| 邮件发信 | `RESEND_API_KEY`、`USDT_TEST_EMAIL` | 发信服务的仅发信密钥和允许接收测试码的邮箱，可用 Resend 的 `delivered@resend.dev` 验证服务接受邮件 |
 
 TRON 测试付款使用 Shasta 水龙头发放的测试 USDT，合约地址为 `TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs`。用付款钱包领取测试 TRX 和测试 USDT，再按新订单显示的收款地址转账。[Shasta 水龙头](https://shasta.tronex.io/join/getJoinPage)
 
@@ -209,3 +209,7 @@ node tests/test_i18n.js
 ```bash
 .venv/bin/python tests/browser_i18n.py
 ```
+
+## 许可证
+
+[MIT](LICENSE)。允许个人与商业使用、修改和再分发。

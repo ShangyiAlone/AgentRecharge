@@ -1,15 +1,14 @@
 {
 	servers {
-		# 仅信任 AWS 入口机；从 CF-Connecting-IP 还原真实客户端 IP，
-		# 使应用侧限速与审计按真实来源生效
-		trusted_proxies static 43.198.244.64/32
+		# 仅信任外层网关地址；从 CF-Connecting-IP 还原真实客户端 IP，
+		# 使应用侧限速与审计按真实来源生效。请替换为你的网关 CIDR。
+		trusted_proxies static 203.0.113.10/32
 		client_ip_headers CF-Connecting-IP
 	}
 }
 
-# 内部回源端点：AWS 入口机以 SNI=origin.internal 回源（绕开针对
-# ai.ringguard.app 的 SNI 拦截），且必须携带 X-Origin-Key；
-# 公网即使能建连，没有密钥也会被 403。
+# 内部回源端点：外层网关以 SNI=origin.internal 回源，且必须携带
+# X-Origin-Key；公网即使能建连，没有密钥也会被 403。
 origin.internal {
 	tls internal
 	@unauthorized not header X-Origin-Key {$X_ORIGIN_KEY}
