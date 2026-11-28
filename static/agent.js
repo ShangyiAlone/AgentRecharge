@@ -247,7 +247,7 @@
     const previous = select.value;
     select.replaceChildren(new Option('选择 GPT 商品', ''));
     for (const product of products || []) {
-      const option = new Option(`${product.name} · ${money(product.sale_cents)}`, product.name);
+      const option = new Option(product.name, product.name);
       option.dataset.cents = product.sale_cents;
       select.add(option);
     }
