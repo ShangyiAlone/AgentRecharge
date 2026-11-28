@@ -1,0 +1,26 @@
+# Loaded by the host-specific ingress.nft in the same nft transaction.
+# Replace only this project's table, keeping other firewall and Docker rules.
+add table inet agentrecharge_ingress
+delete table inet agentrecharge_ingress
+table inet agentrecharge_ingress {
+    set sources_v4 {
+        type ipv4_addr
+        flags interval
+        auto-merge
+    }
+    set sources_v6 {
+        type ipv6_addr
+        flags interval
+        auto-merge
+    }
+    chain check_source {
+        ip saddr @sources_v4 return
+        ip6 saddr @sources_v6 return
+        counter drop
+    }
+    chain web_ingress {
+        type filter hook prerouting priority -110; policy accept;
+        # Match the original host port before Docker destination NAT (-100).
+        iifname $ingress_interfaces fib daddr type local meta l4proto { tcp, udp } th dport $web_ports jump check_source
+    }
+}

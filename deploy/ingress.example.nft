@@ -1,0 +1,9 @@
+# Copy to /etc/agentrecharge/ingress.nft and edit for this host before loading.
+define ingress_interfaces = { "eth0" }
+define web_ports = { 80, 443 }
+include "/etc/agentrecharge/ingress-rules.nft"
+
+# Documentation addresses only. Use the immediate upstream's source CIDRs.
+add element inet agentrecharge_ingress sources_v4 { 192.0.2.10/32 }
+# Leave sources_v6 empty to deny IPv6 on the protected ports.
+# add element inet agentrecharge_ingress sources_v6 { 2001:db8::10/128 }
