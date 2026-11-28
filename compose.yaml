@@ -87,7 +87,7 @@ services:
       X_ORIGIN_KEY: ${X_ORIGIN_KEY:?Set X_ORIGIN_KEY in .env}
     ports: ['443:443']
     volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${CADDYFILE:-./deploy/Caddyfile}:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on: [app]

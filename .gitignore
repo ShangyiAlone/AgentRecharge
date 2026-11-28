@@ -20,6 +20,11 @@ session-*.json
 ._*
 .codex-attachments/
 outputs/
+work/
+agentchat/
+*.har
+*.mitm
 scripts/phone_recorder.py
 scripts/run_mitmweb.exp
+deploy/Caddyfile.server
 /.alipay-sandbox.json

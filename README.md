@@ -144,7 +144,13 @@ Compose 为应用容器配置独立的出站网络，以访问地址来源；应
 
 ## 部署
 
-保留项目现有 Docker Compose 与源站入口配置；部署前填写自己的 `.env`，核实当前 DNS、代理、证书和源站限制。当前仓库已有自定义入口设置，不要直接套用于其他服务器。Web 与数据库保持内网隔离，公网仅暴露 HTTPS 代理。
+仓库中的 `deploy/Caddyfile` 和客服联系方式都是示例值，不能直接用于生产。上线前：
+
+1. 在服务器创建 `deploy/Caddyfile.server`（已被 Git 忽略），把 `trusted_proxies` 改成实际网关 CIDR，保留需要的内部回源端点。
+2. 在 `.env` 设置 `CADDYFILE=./deploy/Caddyfile.server`，并用 `CUSTOMER_CONTACTS` 配置真实客服联系方式。
+3. 填写自己的 `SITE_DOMAIN`、`APP_ORIGIN`，并核实 DNS、证书和源站限制。
+
+`scripts/deploy.sh` 会在构建前运行 `scripts/check_production_config.py`；如果仍挂载示例 Caddyfile、示例联系方式或示例域名，部署会直接中止，避免访客 IP 识别、限流和客服入口被示例配置影响。Web 与数据库保持内网隔离，公网仅暴露 HTTPS 代理。
 
 ```bash
 docker compose up --build -d

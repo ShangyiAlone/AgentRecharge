@@ -18,6 +18,9 @@ chmod 700 "$deploy_backup"
 git rev-parse HEAD > "$deploy_backup/previous-commit"
 git archive HEAD | gzip > "$deploy_backup/source.tar.gz"
 cp .env "$deploy_backup/environment"
+if [[ -f deploy/Caddyfile.server ]]; then
+  cp deploy/Caddyfile.server "$deploy_backup/Caddyfile.server"
+fi
 docker compose exec -T db pg_dump -U recharge_owner -d recharge -Fc > "$deploy_backup/database.dump"
 test -s "$deploy_backup/database.dump"
 docker image inspect agentrecharge-app --format '{{.Id}}' > "$deploy_backup/previous-image"
@@ -26,6 +29,7 @@ echo "Backup ready: $deploy_backup"
 git fetch origin main
 git merge --ff-only origin/main
 docker compose config --quiet
+docker compose config --format json | python3 scripts/check_production_config.py
 docker compose build --build-arg "PIP_INDEX_URL=${DEPLOY_PIP_INDEX_URL:-https://pypi.org/simple}" app migrate
 docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile
 docker compose run --rm --no-deps migrate
