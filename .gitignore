@@ -27,4 +27,5 @@ agentchat/
 scripts/phone_recorder.py
 scripts/run_mitmweb.exp
 deploy/Caddyfile.server
+deploy/ingress.nft
 /.alipay-sandbox.json

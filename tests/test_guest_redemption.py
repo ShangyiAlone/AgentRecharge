@@ -101,8 +101,8 @@ class GuestTests(TestCase):
         _, code = self.card()
         self.post('redemption/verify', {'code': code})
         regions = {'country': 'PH', 'region': 'Metro Manila', 'area': 'Manila',
-                   'ip': '61.245.11.124', 'ua': 'Example Browser/1.0'}
-        session = example_session() | regions | {'country': ' PH ', 'ip': ' 61.245.11.124 ', 'area': ' Manila '}
+                   'ip': '203.0.113.24', 'ua': 'Example Browser/1.0'}
+        session = example_session() | regions | {'country': ' PH ', 'ip': ' 203.0.113.24 ', 'area': ' Manila '}
         payload = self.payload() | {'session_json': json.dumps(session)}
         response = self.post('redemption/submit', payload)
         self.assertEqual(response.status_code, 200)
@@ -120,24 +120,24 @@ class GuestTests(TestCase):
         self.assertEqual(svc.parse_session(json.dumps(session))['session_regions'], {})
         session = example_session() | {'ip': 'not-an-ip', 'ua': 'x' * 201}
         self.assertEqual(svc.parse_session(json.dumps(session))['session_regions'], {})
-        session = example_session() | {'ip': ' 61.245.11.124 ', 'ua': 'Bad\x0bUA'}
-        self.assertEqual(svc.parse_session(json.dumps(session))['session_regions'], {'ip': '61.245.11.124'})
+        session = example_session() | {'ip': ' 203.0.113.24 ', 'ua': 'Bad\x0bUA'}
+        self.assertEqual(svc.parse_session(json.dumps(session))['session_regions'], {'ip': '203.0.113.24'})
 
     def test_statsig_context_provides_session_regions(self):
-        context = {'locale': 'en-US', 'userAgent': 'Mozilla/5.0 Example Edg/157', 'ip': '61.245.11.124',
+        context = {'locale': 'en-US', 'userAgent': 'Mozilla/5.0 Example Edg/157', 'ip': '203.0.113.24',
                    'country': 'PH', 'region': 'National Capital Region', 'regionCode': '00',
                    'deviceId': 'synthetic-device', 'adsSegmentId': 7203}
         session = example_session() | {'statsigContext': context}
         self.assertEqual(svc.parse_session(json.dumps(session))['session_regions'],
                          {'country': 'PH', 'region': 'National Capital Region', 'area': '00',
-                          'ip': '61.245.11.124', 'ua': 'Mozilla/5.0 Example Edg/157'})
+                          'ip': '203.0.113.24', 'ua': 'Mozilla/5.0 Example Edg/157'})
 
     def test_statsig_context_overrides_top_level_metadata(self):
-        context = {'ip': '61.245.11.124', 'country': 'PH'}
+        context = {'ip': '203.0.113.24', 'country': 'PH'}
         session = example_session() | {'ip': '192.0.2.1', 'country': 'CN', 'region': 'Guangdong',
                                        'statsigContext': context}
         self.assertEqual(svc.parse_session(json.dumps(session))['session_regions'],
-                         {'country': 'PH', 'region': 'Guangdong', 'ip': '61.245.11.124'})
+                         {'country': 'PH', 'region': 'Guangdong', 'ip': '203.0.113.24'})
 
     def test_malformed_statsig_context_is_ignored(self):
         for context in ('text', 42, [], {'ip': 'bad-ip'}, {'userAgent': 'x' * 201},
@@ -167,10 +167,10 @@ class GuestTests(TestCase):
         lookup.assert_not_called()
         self.assertEqual(c.get(path).json(), {'geo': None})
         lookup.assert_not_called()
-        RedemptionOrder.objects.filter(pk=order.pk).update(session_regions={'ip': '61.245.11.124', 'country': 'PH'})
+        RedemptionOrder.objects.filter(pk=order.pk).update(session_regions={'ip': '203.0.113.24', 'country': 'PH'})
         lookup.return_value = {'country_code': 'PH', 'city': 'Manila'}
         self.assertEqual(c.get(path).json(), {'geo': {'country_code': 'PH', 'city': 'Manila'}})
-        lookup.assert_called_once_with('61.245.11.124')
+        lookup.assert_called_once_with('203.0.113.24')
         lookup.side_effect = Problem('账单 IP 归属地查询失败，请稍后重试。', 502)
         self.assertEqual(c.get(path).status_code, 502)
 
@@ -704,7 +704,7 @@ class CompanionTests(TestCase):
 
 class GeoIpSourceTests(SimpleTestCase):
     def payload(self):
-        return {'ip': '61.245.11.124', 'success': True, 'country_code': 'PH', 'country': 'Philippines',
+        return {'ip': '203.0.113.24', 'success': True, 'country_code': 'PH', 'country': 'Philippines',
                 'region': 'National Capital Region', 'city': 'Manila',
                 'connection': {'asn': 19970, 'isp': 'R&R Managed Telecom Services', 'org': 'Discard this'},
                 'latitude': 14.6, 'longitude': 120.98, 'flag': {'emoji': '🇵🇭'}, 'capital': 'Discard this'}
@@ -713,12 +713,12 @@ class GeoIpSourceTests(SimpleTestCase):
     def test_only_geo_fields_are_returned_and_request_is_get(self, build_opener):
         response = build_opener.return_value.open.return_value.__enter__.return_value
         response.read.return_value = json.dumps(self.payload()).encode()
-        geo = lookup_ip('61.245.11.124')
+        geo = lookup_ip('203.0.113.24')
         self.assertEqual(geo, {'country_code': 'PH', 'country': 'Philippines',
                                'region': 'National Capital Region', 'city': 'Manila',
                                'isp': 'R&R Managed Telecom Services'})
         args, kwargs = build_opener.return_value.open.call_args
-        self.assertEqual(args[0].full_url, 'https://ipwho.is/61.245.11.124')
+        self.assertEqual(args[0].full_url, 'https://ipwho.is/203.0.113.24')
         self.assertIsNone(args[0].data)
         self.assertEqual(kwargs['timeout'], 8)
 
@@ -730,12 +730,12 @@ class GeoIpSourceTests(SimpleTestCase):
         for raw in [b'not json', b'[]', b'x' * 65537, json.dumps(failed).encode(), json.dumps(empty).encode()]:
             with self.subTest(raw=raw[:40]):
                 response.read.return_value = raw
-                with self.assertRaises(Problem) as caught: lookup_ip('61.245.11.124')
+                with self.assertRaises(Problem) as caught: lookup_ip('203.0.113.24')
                 self.assertEqual(caught.exception.status, 502)
         with self.assertRaises(Problem) as caught: lookup_ip('not-an-ip')
         self.assertEqual(caught.exception.status, 502)
         build_opener.return_value.open.side_effect = TimeoutError('source unavailable')
-        with self.assertRaises(Problem) as caught: lookup_ip('61.245.11.124')
+        with self.assertRaises(Problem) as caught: lookup_ip('203.0.113.24')
         self.assertEqual(caught.exception.status, 502)
 
 

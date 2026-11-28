@@ -220,12 +220,12 @@ with sync_playwright() as p:
         data['bad_address'] = True
         data['bad_geo'] = True
         order['session_regions'] = {'country': 'PH', 'region': 'Metro Manila', 'area': 'Manila',
-                                    'ip': '61.245.11.124', 'ua': 'Example Browser/1.0'}
+                                    'ip': '203.0.113.24', 'ua': 'Example Browser/1.0'}
         page.locator('#admin-nav [data-section=orders]').click()
         page.locator('[data-action=order]').click()
         source_label = page.evaluate('I18N.t("Session 附带，未核实")')
         ip_row = page.locator('.detail-row').filter(has=page.get_by_text(page.evaluate('I18N.t("账单IP")'), exact=True))
-        expect(ip_row.locator('strong')).to_contain_text('61.245.11.124')
+        expect(ip_row.locator('strong')).to_contain_text('203.0.113.24')
         country_row = page.locator('.detail-row').filter(has=page.get_by_text(page.evaluate('I18N.t("账单国家")'), exact=True))
         expect(country_row.locator('strong')).to_have_text(f'PH ({source_label})')
         city_row = page.locator('.detail-row').filter(has=page.get_by_text(page.evaluate('I18N.t("账单城市")'), exact=True))
@@ -241,7 +241,7 @@ with sync_playwright() as p:
         page.locator('[data-action=copy-address]').wait_for()
         data['bad_geo'] = False
         page.locator('[data-action=retry-geo]').click()
-        expect(ip_row.locator('strong')).to_have_text('61.245.11.124 (Synthetic Telecom)')
+        expect(ip_row.locator('strong')).to_have_text('203.0.113.24 (Synthetic Telecom)')
         expect(country_row.locator('strong')).to_have_text(f'PH ({source_label})')
         no_chinese(page, '#app', language)
         for width in (1280, 390):

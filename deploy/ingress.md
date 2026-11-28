@@ -4,8 +4,8 @@
 
 | 主机 | 允许的源地址 |
 | --- | --- |
-| Guardian 网关 | 网站启用 Cloudflare 代理时，填写 [Cloudflare 官方回源 IPv4 和 IPv6 网段](https://www.cloudflare.com/ips/)，以及确需直连的上游。若访客直接连接 Guardian，对这些端口启用白名单会阻止普通访客。 |
-| 阿里云源站 | 填写 Guardian 回源连接实际使用的出口地址。单个 IPv4 用 `/32`，单个 IPv6 用 `/128`。 |
+| 外层网关 | 网站启用 CDN 代理时，填写 CDN 官方回源 IPv4 和 IPv6 网段（例如 [Cloudflare 官方列表](https://www.cloudflare.com/ips/)），以及确需直连的上游。若访客直接连接网关，对这些端口启用白名单会阻止普通访客。 |
+| 源站主机 | 填写外层网关回源连接实际使用的出口地址。单个 IPv4 用 `/32`，单个 IPv6 用 `/128`。 |
 
 1. 将 `deploy/ingress-rules.nft` 安装到 `/etc/agentrecharge/ingress-rules.nft`。首次配置时，复制 `deploy/ingress.example.nft` 为 `/etc/agentrecharge/ingress.nft`。
 2. 在本机配置中填入真实的入站网卡名、要保护的 Web 端口和允许的上游网段。示例地址用于说明格式。某一地址族的集合留空时，该地址族访问受保护端口会被丢弃。核对同端口的其他站点、健康探针及证书验证流量，确保管理用 SSH 端口独立于所选 Web 端口。

@@ -25,3 +25,4 @@ agentchat
 *.har
 *.mitm
 deploy/Caddyfile.server
+deploy/ingress.nft
