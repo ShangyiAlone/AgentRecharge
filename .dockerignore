@@ -22,3 +22,6 @@ session-*.json
 outputs
 work
 agentchat
+*.har
+*.mitm
+deploy/Caddyfile.server
