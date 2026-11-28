@@ -320,6 +320,19 @@ def ops_products(request, data):
         products = Product.objects.filter(platform__in=CATALOG_PLATFORMS).order_by('-created_at', 'pk')
         return {'items': [product_json(product) for product in products]}
     throttle('ops_write', str(request.user.pk), 60, 600)
+    if data.get('action') == 'delete':
+        product_id = services.request_uuid(data, 'id')
+        with transaction.atomic():
+            product = Product.objects.select_for_update().filter(
+                pk=product_id, platform__in=CATALOG_PLATFORMS).first()
+            if product is None:
+                raise Problem('商品不存在。', 404)
+            if product.purchase_set.exists() or product.usdtcheckout_set.exists():
+                raise Problem('该商品已有订单或付款记录，不能删除；请改为「未上架」。', 409)
+            services.audit(request.user, 'product.deleted', product,
+                           name=product.name, platform=product.platform)
+            product.delete()
+        return {'deleted': True, 'id': str(product_id)}
     fields = {key: text_field(data, key, maximum=maximum) for key, maximum in
               [('name', 80), ('platform', 40), ('description', 240), ('target_label', 40), ('target_help', 200)]}
     # Catalog-only services can be quoted manually without changing fulfillment platforms.

@@ -149,3 +149,9 @@ body[data-admin='true'] > .admin-shell {
   .admin-main .profit-metric { grid-column: 1 / -1; }
   .admin-content .store-admin-heading { flex-wrap: wrap; }
 }
+
+.admin-row-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}

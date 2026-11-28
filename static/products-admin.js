@@ -53,7 +53,10 @@
         <td><strong>${escape(product.name)}</strong><small>${escape(product.platform)}</small><small>${escape(product.description)}</small></td>
         <td>${product.is_physical ? (product.usdt_cents == null ? t('待设置') : (product.usdt_cents / 100).toFixed(2) + ' USDT') : (product.sale_cents === null ? t('待设置') : money(product.sale_cents))}${product.is_physical ? '<small>库存 ' + product.stock + ' 件</small>' : ''}</td>
         <td><span class="product-status ${product.active ? 'active' : ''}">${product.active ? t('已上架') : t('未上架')}</span></td>
-        <td><button class="button small secondary" type="button" data-edit-product="${product.id}">编辑商品</button></td>
+        <td><div class="admin-row-actions">
+          <button class="button small secondary" type="button" data-edit-product="${product.id}">${t('编辑商品')}</button>
+          <button class="button small danger" type="button" data-delete-product="${product.id}">${t('删除商品')}</button>
+        </div></td>
       </tr>`).join('');
     if (!products.length) rows.innerHTML = html`<tr><td colspan="4">暂无商品，请新增方案。</td></tr>`;
   }
@@ -82,13 +85,36 @@
     if (!saving) dialog.close();
   }
 
+  async function remove(product, button) {
+    if (!confirm(`删除商品「${product.name}」？删除后无法恢复。已有订单的商品不能删除，可改为未上架。`)) return;
+    button.disabled = true;
+    status.textContent = '';
+    try {
+      await api('/api/ops/products', {action: 'delete', id: product.id});
+      products = products.filter(item => item.id !== product.id);
+      render();
+      status.textContent = t('商品已删除。');
+    } catch (failure) {
+      status.textContent = failure.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   document.getElementById('add-product').addEventListener('click', () => edit());
   document.getElementById('close-editor').addEventListener('click', close);
   document.getElementById('cancel-editor').addEventListener('click', close);
   dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
   rows.addEventListener('click', event => {
-    const button = event.target.closest('[data-edit-product]');
-    if (button) edit(products.find(product => product.id === button.dataset.editProduct));
+    const editButton = event.target.closest('[data-edit-product]');
+    if (editButton) {
+      edit(products.find(product => product.id === editButton.dataset.editProduct));
+      return;
+    }
+    const deleteButton = event.target.closest('[data-delete-product]');
+    if (!deleteButton) return;
+    const product = products.find(item => item.id === deleteButton.dataset.deleteProduct);
+    if (product) remove(product, deleteButton);
   });
   editor.addEventListener('submit', async event => {
     event.preventDefault();

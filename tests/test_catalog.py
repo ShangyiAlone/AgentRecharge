@@ -5,7 +5,7 @@ import uuid
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
 
-from recharge.models import AuditEvent, Product
+from recharge.models import AuditEvent, Product, Purchase
 
 
 class CatalogTests(TestCase):
@@ -106,6 +106,40 @@ class CatalogTests(TestCase):
         self.assertEqual(self.save_product(admin, id=None, name='GPT 新增商品').status_code, 200)
         for price in (0, -1, 10.5, True, None):
             self.assertEqual(self.save_product(admin, sale_cents=price).status_code, 400)
+
+    def test_admin_can_delete_products_without_orders_only(self):
+        admin = self.operator_client()
+        created = self.save_product(admin, id=None, name='可删除商品', sale_cents=1000).json()['product']
+        response = admin.post('/api/ops/products',
+                              json.dumps({'action': 'delete', 'id': created['id']}),
+                              content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()['deleted'])
+        self.assertFalse(Product.objects.filter(pk=created['id']).exists())
+        self.assertTrue(AuditEvent.objects.filter(
+            action='product.deleted', object_id=created['id']).exists())
+
+        buyer = get_user_model().objects.create_user('catalog-delete-buyer')
+        Purchase.objects.create(buyer=buyer, product=self.product, product_name=self.product.name,
+                                platform='GPT', sale_cents=9900, request_key=uuid.uuid4())
+        blocked = admin.post('/api/ops/products',
+                             json.dumps({'action': 'delete', 'id': str(self.product.pk)}),
+                             content_type='application/json')
+        self.assertEqual(blocked.status_code, 409)
+        self.assertTrue(Product.objects.filter(pk=self.product.pk).exists())
+
+        missing = admin.post('/api/ops/products',
+                             json.dumps({'action': 'delete', 'id': str(uuid.uuid4())}),
+                             content_type='application/json')
+        self.assertEqual(missing.status_code, 404)
+
+        hidden = Product.objects.create(name='不在目录商品', platform='Other',
+                                        description='目录外', sale_cents=1000)
+        outside = admin.post('/api/ops/products',
+                             json.dumps({'action': 'delete', 'id': str(hidden.pk)}),
+                             content_type='application/json')
+        self.assertEqual(outside.status_code, 404)
+        self.assertTrue(Product.objects.filter(pk=hidden.pk).exists())
 
     def test_empty_categories_show_no_products_and_legacy_links_redirect(self):
         home = self.client.get('/')
