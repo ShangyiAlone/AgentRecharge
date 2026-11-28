@@ -65,6 +65,9 @@ def main():
     if leaked:
         return fail(f'CUSTOMER_CONTACTS 仍包含示例值：{", ".join(leaked)}。')
 
+    if (app_env.get('USDT_MODE') or '').strip() and not (app_env.get('USDT_MAIL_FROM') or '').strip():
+        return fail('USDT 已启用但 USDT_MAIL_FROM 未配置，验证邮件会使用示例发件地址。')
+
     for name, value in (('SITE_DOMAIN', caddy_env.get('SITE_DOMAIN') or ''),
                         ('APP_ORIGIN', app_env.get('APP_ORIGIN') or '')):
         if not value:

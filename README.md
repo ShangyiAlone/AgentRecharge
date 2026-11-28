@@ -185,7 +185,7 @@ docker compose exec -T app python manage.py cleanup_security
 | --- | --- | --- |
 | TRON Shasta | `USDT_TRON_ADDRESS`、`TRONGRID_API_KEY` | 测试网公开收款地址及 TronGrid 查询密钥 |
 | BSC Testnet | `USDT_BSC_ADDRESS`、`BSC_RPC_URL`、`USDT_BSC_TEST_CONTRACT` | 测试网公开收款地址、支持 `finalized` 区块的 HTTPS RPC、18 位小数的测试代币合约 |
-| 邮件发信 | `RESEND_API_KEY`、`USDT_TEST_EMAIL` | 发信服务的仅发信密钥和允许接收测试码的邮箱，可用 Resend 的 `delivered@resend.dev` 验证服务接受邮件 |
+| 邮件发信 | `RESEND_API_KEY`、`USDT_MAIL_FROM`、`USDT_TEST_EMAIL` | 发信服务的仅发信密钥、发件人地址和允许接收测试码的邮箱，可用 Resend 的 `delivered@resend.dev` 验证服务接受邮件 |
 
 TRON 测试付款使用 Shasta 水龙头发放的测试 USDT，合约地址为 `TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs`。用付款钱包领取测试 TRX 和测试 USDT，再按新订单显示的收款地址转账。[Shasta 水龙头](https://shasta.tronex.io/join/getJoinPage)
 
