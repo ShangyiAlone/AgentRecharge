@@ -58,7 +58,11 @@ class CatalogTests(TestCase):
         detail = self.client.get(f'/products/{self.product.pk}')
         self.assertContains(detail, '第一段<br>&lt;script&gt;sample&lt;/script&gt;')
         self.assertContains(detail, 'id="product-contacts"')
-        self.assertContains(detail, 'href="/redeem"')
+        self.assertNotContains(detail, 'href="/redeem"')
+        self.product.name = 'Gemini Pro 会员代充'
+        self.product.save()
+        self.assertContains(self.client.get(f'/products/{self.product.pk}'),
+                            'href="https://mbd.pub/o/bread/YZaXlJhqag=="')
 
     def test_product_detail_validation_and_legacy_updates(self):
         admin = self.operator_client()

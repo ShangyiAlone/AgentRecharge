@@ -18,8 +18,18 @@
     </div>
     {% if product.is_physical %}<p class="quote-label">仅支持 USDT 支付。{% if not product.stock %} 暂时缺货。{% elif not usdt_network_labels %} USDT 支付暂不可用，请稍后再试。{% endif %}</p>{% endif %}
     <div class="product-actions">
+      {% if mbd_url %}
+      <a class="button product-action product-action-primary" href="{{ mbd_url }}" target="_blank" rel="noopener noreferrer">
+        <span class="product-action-icon" aria-hidden="true">¥</span>
+        <span class="product-action-label">
+          <span data-i18n="使用面包多支付">使用面包多支付</span>
+          <span class="product-action-network" dir="ltr">WeChat / Alipay</span>
+        </span>
+        <span class="product-action-arrow" aria-hidden="true">→</span>
+      </a>
+      {% endif %}
       {% if usdt_network_labels %}
-      <a class="button product-action product-action-primary" href="{% url 'usdt-checkout' product.pk %}">
+      <a class="button product-action {% if mbd_url %}secondary{% else %}product-action-primary{% endif %}" href="{% url 'usdt-checkout' product.pk %}">
         <span class="product-action-icon" aria-hidden="true">₮</span>
         <span class="product-action-label">
           <span data-i18n="使用 USDT 付款">使用 USDT 付款</span>
@@ -33,7 +43,6 @@
         {% if product.is_physical %}<span>咨询商品</span>{% else %}<span data-i18n="联系商家办理">联系商家办理</span>{% endif %}
         <span class="product-action-arrow" aria-hidden="true">→</span>
       </button>
-      {% if not product.is_physical %}<a class="store-redeem-link" href="{% url 'redeem' %}" data-i18n="已有卡密，前往兑换 →">已有卡密，前往兑换 →</a>{% endif %}
     </div>
     {% if product.is_physical %}
     <dl class="product-facts"><div><dt>配送方式</dt><dd>包邮 · 48 小时内发货</dd></div><div><dt>可售库存</dt><dd>{{ product.stock|default_if_none:0 }} 件</dd></div><div><dt>购买前确认</dt><dd>设备、系统及写卡软件兼容性</dd></div></dl>

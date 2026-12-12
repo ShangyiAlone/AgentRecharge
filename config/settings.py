@@ -121,6 +121,8 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 SUPPORT_CONTACT = os.environ.get('SUPPORT_CONTACT', '请通过原购卡渠道联系商家')
 # 客服联系方式：默认是示例值，线上通过 CUSTOMER_CONTACTS 环境变量注入真实联系方式。
 DEFAULT_CUSTOMER_CONTACTS = [
+    {'id': 'wechat', 'label': '微信客服', 'value': 'example_wechat',
+     'url': 'https://weixin.qq.com/'},
     {'id': 'qq-group', 'label': 'QQ群', 'value': '123456789',
      'url': 'mqqapi://card/show_pslcard?src_type=internal&version=1&uin=123456789&card_type=group&source=qrcode'},
     {'id': 'qq-person', 'label': '个人 QQ', 'value': '987654321',
@@ -150,6 +152,38 @@ def load_customer_contacts(raw):
 
 
 CUSTOMER_CONTACTS = load_customer_contacts(os.environ.get('CUSTOMER_CONTACTS', '').strip())
+
+# 面包多（mbd.pub）国内支付通道：商品名 → 面包多买家页链接。
+# 买家在面包多店铺页用 WeChat/Alipay 付款，商家线下代充；线上可用 MBD_PAY_URLS 环境变量（JSON 对象）覆盖。
+DEFAULT_MBD_PAY_URLS = {
+    'Claude Pro 会员代充': 'https://mbd.pub/o/bread/YZaXlJhpbQ==',
+    'Claude Pro 5X 会员代充': 'https://mbd.pub/o/bread/YZaXlJhqZA==',
+    'Claude Pro 20X 会员代充': 'https://mbd.pub/o/bread/YZaXlJhqZQ==',
+    'ChatGPT Plus 月度充值': 'https://mbd.pub/o/bread/YZaXlJhqZg==',
+    'ChatGPT Pro 5X 月度充值': 'https://mbd.pub/o/bread/YZaXlJhqZw==',
+    'ChatGPT Pro 20X 月度充值': 'https://mbd.pub/o/bread/YZaXlJhqaA==',
+    'ChatGPT Pro 50X 月度充值': 'https://mbd.pub/o/bread/YZaXlJhqaQ==',
+    'Gemini Pro 会员代充': 'https://mbd.pub/o/bread/YZaXlJhqag==',
+    'Gemini Ultra 5X 会员代充': 'https://mbd.pub/o/bread/YZaXlJhqaw==',
+    'Gemini Ultra 20X 会员代充': 'https://mbd.pub/o/bread/YZaXlJhqbA==',
+}
+
+
+def load_mbd_pay_urls(raw):
+    if not raw:
+        return DEFAULT_MBD_PAY_URLS
+    try:
+        items = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise ImproperlyConfigured('MBD_PAY_URLS 必须是合法的 JSON 对象。') from error
+    if not isinstance(items, dict) or not all(
+            isinstance(key, str) and key and isinstance(value, str)
+            and value.startswith('https://') for key, value in items.items()):
+        raise ImproperlyConfigured('MBD_PAY_URLS 必须是「商品名 → https 链接」的 JSON 对象。')
+    return items
+
+
+MBD_PAY_URLS = load_mbd_pay_urls(os.environ.get('MBD_PAY_URLS', '').strip())
 MAX_ORDER_CENTS = int(os.environ.get('MAX_ORDER_CENTS', '500000'))
 USDT_MODE = os.environ.get('USDT_MODE', '')
 USDT_TRON_ADDRESS = os.environ.get('USDT_TRON_ADDRESS', '')

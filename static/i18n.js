@@ -20,6 +20,12 @@
     "راه تماس را انتخاب کنید؛ پیوند را باز یا اطلاعات را کپی کنید.",
     "Choose a contact method. Open a link or copy the details."
   ],
+  "微信客服": [
+    "Поддержка в WeChat",
+    "Падтрымка ў WeChat",
+    "پشتیبانی WeChat",
+    "WeChat support"
+  ],
   "QQ群": [
     "Группа QQ",
     "Група QQ",
@@ -1927,6 +1933,12 @@
     "Тып ШІ",
     "نوع هوش مصنوعی",
     "AI category"
+  ],
+  "使用面包多支付": [
+    "Оплатить через Mianbao Duo",
+    "Аплатіць праз Mianbao Duo",
+    "پرداخت با Mianbao Duo",
+    "Pay via Mianbao Duo"
   ],
   "已有卡密，前往兑换 →": [
     "Уже есть код? Активировать →",

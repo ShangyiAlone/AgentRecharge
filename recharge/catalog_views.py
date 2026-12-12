@@ -89,6 +89,7 @@ def detail(request, pk):
         'product': product,
         'usdt_network_labels': usdt_network_labels,
         'usdt_price_text': usdt_price_text,
+        'mbd_url': settings.MBD_PAY_URLS.get(product.name),
     })
 
 
