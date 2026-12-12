@@ -140,3 +140,45 @@
 }
 .product-actions .store-redeem-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .product-actions :focus-visible { outline: 2px solid #94604c; outline-offset: 3px; }
+
+/* Storefront */
+.store-page { background: #f8f8f4; --ink: #132e28; --muted: #566963; --border: #dde5df; }
+.store-page .store-main { padding-top: 15px; }
+.store-page .store-intro {
+  border-radius: 22px;
+  margin-bottom: 38px;
+  padding: 36px 4%;
+  color: #fffef4;
+  background:
+    linear-gradient(102deg,#0b332e 24%,#0e3832ea 46%,transparent 87%),
+    repeating-radial-gradient(ellipse 50% 165% at 97% 158%, transparent 0 16px,#d0f4cd4a 17px,transparent 18px),
+    linear-gradient(125deg,#0a2828,#1c675a 80%,#407963);
+}
+.store-page .store-kicker { color: #f7d89e; letter-spacing: .13em; margin-bottom: 12px; }
+.store-page .store-intro h1 { font-weight: 550; line-height: 1.28; }
+.store-page .store-intro>p:last-child { color: #d4e7dc; }
+.store-page .category-current { background: #dcece3; color: #114e40; font-weight: 600; }
+.store-page .category-link:hover { background: #e8f1ec; }
+.store-page .store-section-heading h2 { font-size: 23px; }
+.store-page .product-card {
+  display: flex;
+  flex-direction: column;
+  background: white;
+  border-radius: 18px;
+  box-shadow: 0 6px 20px #24332a08;
+}
+.store-page .product-card:hover { border-color: #a0c4b6; box-shadow: 0 10px 26px #14332912; }
+.store-page .product-card-body { display: flex; flex-direction: column; flex: 1; padding: 21px; }
+.store-page .product-description { font-size: 13px; line-height: 1.7; }
+.store-page .product-card-bottom { margin-top: auto; gap: 9px; }
+.store-page .product-price { color: #0d4235; font-weight: 650; font-variant-numeric: tabular-nums; }
+.store-page .product-card-bottom .button { font-size: 12px; border-color: #c8d9d1; }
+.store-page .product-card-body>.text-button { align-self: flex-start; }
+.store-page .product-card .button { border-radius: 11px; }
+@media (max-width: 850px) {
+  .store-page .store-intro { padding: 25px 21px; margin-bottom: 24px; border-radius: 16px; }
+  .store-page .store-categories { gap: 6px 9px; }
+  .store-page .category-link, .store-page .category-current { padding: 9px 11px; margin: 0; }
+  .store-page .topbar { padding-block: 18px; gap: 14px; }
+  .store-page .header-tools { gap: 8px 13px; }
+}
