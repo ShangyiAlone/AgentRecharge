@@ -1940,6 +1940,12 @@
     "پرداخت با Mianbao Duo",
     "Pay via Mianbao Duo"
   ],
+  "选择商品，了解服务与配件。国内支付通道为面包多（微信 / 支付宝）。": [
+    "Выберите товар и изучите условия. Оплата в Китае — через MianbaoDuo (WeChat / Alipay).",
+    "Выберыце тавар і вывучыце ўмовы. Аплата ў Кітаі — праз MianbaoDuo (WeChat / Alipay).",
+    "محصول را انتخاب کنید و شرایط را بررسی کنید؛ پرداخت داخلی از طریق MianbaoDuo (WeChat / Alipay).",
+    "Choose a product and review the details. Domestic payments go through MianbaoDuo (WeChat / Alipay)."
+  ],
   "已有卡密，前往兑换 →": [
     "Уже есть код? Активировать →",
     "Ужо ёсць код? Актываваць →",
